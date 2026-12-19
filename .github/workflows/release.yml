@@ -1,0 +1,209 @@
+name: Build & Publish CarMind Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25 (matches Gradle daemon JVM toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Configure release signing keystore from GitHub Secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > app/carmind_release.jks
+            cat > keystore.properties <<EOF
+          storeFile=app/carmind_release.jks
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release keystore configured from GitHub Secrets."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are not configured. Android requires the same signing key across builds for seamless in-place OTA updates."
+          fi
+
+      - name: Read versionCode and versionName from app/build.gradle.kts
+        id: version
+        run: |
+          VERSION_CODE=$(python3 -c '
+          import re
+          txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r"versionCode\s*=\s*(\d+)", txt)
+          print(m.group(1) if m else "")
+          ')
+          VERSION_NAME=$(python3 -c '
+          import re
+          txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r"versionName\s*=\s*\"([^\"]+)\"", txt)
+          print(m.group(1) if m else "")
+          ')
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "::error::Failed to read versionCode or versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Detected CarMind v${VERSION_NAME} (versionCode=${VERSION_CODE})"
+
+      - name: Run unit tests & build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify signed app-release.apk
+        id: apk
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            if [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+              echo "::error::Only app-release-unsigned.apk was built because signing secrets are missing. Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in GitHub Settings > Secrets and variables > Actions so OTA updates remain seamlessly installable."
+            else
+              echo "::error::Release APK not found at $APK_PATH"
+            fi
+            exit 1
+          fi
+          echo "path=${APK_PATH}" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_PATH"
+
+      - name: Update version.json
+        id: manifest
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          version_name = os.environ["VERSION_NAME"]
+          version_code = int(os.environ["VERSION_CODE"])
+          repo = os.environ["REPO"]
+          apk_url = f"https://github.com/{repo}/releases/download/{version_name}/app-release.apk"
+
+          manifest_path = Path("version.json")
+          changelog = ""
+          if manifest_path.exists():
+              try:
+                  existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+                  if str(existing.get("versionName", "")).strip() == version_name:
+                      changelog = str(existing.get("changelog", "")).strip()
+              except Exception:
+                  pass
+
+          if not changelog:
+              log = subprocess.check_output(
+                  ["git", "log", "-n", "5", "--pretty=format:- %s"],
+                  text=True,
+              ).strip()
+              filtered = [line for line in log.splitlines() if "[skip ci]" not in line]
+              changelog = f"إصدار {version_name}\n" + "\n".join(filtered[:5])
+
+          data = {
+              "versionName": version_name,
+              "versionCode": version_code,
+              "apkUrl": apk_url,
+              "changelog": changelog,
+          }
+          manifest_path.write_text(
+              json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(manifest_path.read_text(encoding="utf-8"))
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+        run: |
+          CHANGELOG=$(python3 -c 'import json; print(json.load(open("version.json", encoding="utf-8"))["changelog"])')
+          if gh release view "${VERSION_NAME}" >/dev/null 2>&1; then
+            echo "Updating existing release ${VERSION_NAME}"
+            gh release upload "${VERSION_NAME}" "${APK_PATH}#app-release.apk" version.json --clobber
+            gh release edit "${VERSION_NAME}" --title "CarMind v${VERSION_NAME}" --notes "${CHANGELOG}"
+          else
+            echo "Creating new release ${VERSION_NAME}"
+            gh release create "${VERSION_NAME}" "${APK_PATH}#app-release.apk" version.json \
+              --title "CarMind v${VERSION_NAME}" \
+              --notes "${CHANGELOG}" \
+              --target "${GITHUB_SHA}"
+          fi
+
+      - name: Commit and push version.json to main
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet version.json; then
+            echo "version.json is already up to date; nothing to commit."
+            exit 0
+          fi
+
+          # Preserve updated manifest across checkout when triggered from a tag (detached HEAD)
+          cp version.json /tmp/version.json.next
+          git checkout -- version.json
+          git fetch origin main
+          git checkout -B main origin/main
+          cp /tmp/version.json.next version.json
+          rm -f /tmp/version.json.next
+
+          if git diff --quiet version.json; then
+            echo "version.json matches origin/main; nothing to commit."
+            exit 0
+          fi
+
+          git add version.json
+          git commit -m "chore(release): update version.json for v${VERSION_NAME} [skip ci]"
+          git push origin HEAD:main
+
+      - name: Clean up decoded signing credentials
+        if: always()
+        run: rm -f keystore.properties app/carmind_release.jks
