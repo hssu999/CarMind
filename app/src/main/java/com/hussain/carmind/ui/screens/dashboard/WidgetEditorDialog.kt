@@ -110,6 +110,7 @@ fun AdvancedWidgetEditorDialog(
     onDismiss: () -> Unit,
     onSave: (WidgetConfig) -> Unit,
     onCopyStyle: (updatedWidget: WidgetConfig, scope: CopyStyleScope, includeDisplayStyle: Boolean) -> Unit,
+    onOpenFormatPainter: ((WidgetConfig) -> Unit)? = null,
     onResetStats: (String) -> Unit,
     onPreviewTone: (AlertToneType) -> Unit
 ) {
@@ -185,9 +186,16 @@ fun AdvancedWidgetEditorDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { showCopyStyleDialog = true },
+                                onClick = {
+                                    if (onOpenFormatPainter != null) {
+                                        onOpenFormatPainter(draft)
+                                    } else {
+                                        showCopyStyleDialog = true
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.6f)),
+                                border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f)),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
@@ -197,7 +205,7 @@ fun AdvancedWidgetEditorDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("نسخ النمط", style = Typography.labelMedium, color = CarColors.Cyan, maxLines = 1, softWrap = false)
+                                Text("نسخ التنسيق", style = Typography.labelMedium, color = CarColors.Cyan, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = onDismiss,
@@ -1312,11 +1320,32 @@ private fun EditorColorsTab(
 
     HorizontalDivider(color = CarColors.BorderSubtle)
 
+    SettingSwitchRow(
+        title = "تلوين ديناميكي متدرج (Dynamic Morph)",
+        subtitle = "تدرج سلس للون العداد (أزرق بارد -> أخضر مثالي -> كهرماني -> أحمر خطر)",
+        checked = style.dynamicColorMorphing,
+        onCheckedChange = {
+            onUpdateDraft(draft.copy(style = style.copy(dynamicColorMorphing = it)))
+        }
+    )
+
+    HorizontalDivider(color = CarColors.BorderSubtle)
+
     ColorPaletteAndHexPicker(
         labelArabic = "لون إطار البطاقة",
         selectedHex = style.borderColorHex,
         onColorSelected = {
             onUpdateDraft(draft.copy(style = style.copy(borderColorHex = it)))
+        }
+    )
+
+    SliderWithValueRow(
+        label = "شفافية إطار البطاقة (1dp)",
+        valueText = "${(style.borderOpacity * 100).roundToInt()}%",
+        value = style.borderOpacity,
+        valueRange = 0f..1f,
+        onValueChange = {
+            onUpdateDraft(draft.copy(style = style.copy(borderOpacity = it.coerceIn(0f, 1f))))
         }
     )
 

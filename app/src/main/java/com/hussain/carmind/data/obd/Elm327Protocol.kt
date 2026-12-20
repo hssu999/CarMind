@@ -153,6 +153,21 @@ object Elm327Protocol {
     }
 
     /**
+     * Checks whether a cleaned response indicates that the vehicle ECU is unreachable/asleep
+     * (ignition OFF) while the ELM327/vLinker adapter itself may still be alive.
+     */
+    fun isEcuUnreachableResponse(cleanedResponse: String): Boolean {
+        if (cleanedResponse.isBlank()) return true
+        val upper = cleanedResponse.uppercase()
+        return upper.contains("NO DATA") ||
+            upper.contains("UNABLE TO CONNECT") ||
+            upper.contains("BUS INIT") ||
+            upper.contains("CAN ERROR") ||
+            upper.contains("STOPPED") ||
+            upper.contains("FB ERROR")
+    }
+
+    /**
      * Evaluates whether an initialization [command] succeeded given its [cleanedResponse].
      */
     fun isInitResponseValid(command: InitCommand, cleanedResponse: String): Boolean {

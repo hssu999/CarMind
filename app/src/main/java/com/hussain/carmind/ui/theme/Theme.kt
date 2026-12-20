@@ -12,7 +12,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import com.hussain.carmind.domain.dashboard.GaugeSmoothnessPreset
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 
 @Immutable
 data class CarThemeAccent(
@@ -28,10 +30,14 @@ val LocalCarLiteGraphics = staticCompositionLocalOf { false }
 val LocalCarColorPalette = staticCompositionLocalOf { CarThemeCatalog.DefaultPalette }
 val LocalCarDisplayScale = staticCompositionLocalOf { 1.0f }
 val LocalCarSurfaceTexture = staticCompositionLocalOf { SurfaceTexture.CLEAN_MATTE }
+val LocalCarAppFontStyle = staticCompositionLocalOf { TitleFontStyle.CAIRO }
+val LocalGaugeSmoothness = staticCompositionLocalOf { GaugeSmoothnessPreset.BALANCED }
+val LocalGlobalDynamicColorMorphing = staticCompositionLocalOf { false }
+val LocalAdapterStandby = staticCompositionLocalOf { false }
 
 /**
  * Full CarMind theme providing all curated palettes, Custom Theme Studio palettes,
- * Auto Day/Night, Sport Mode, Sunlight Boost, Arabic-First RTL, and Car Display Scale.
+ * Auto Day/Night, Sport Mode, Sunlight Boost, Arabic-First RTL, App-Wide Arabic Font, and Car Display Scale.
  */
 @Composable
 fun CarMindTheme(
@@ -39,13 +45,16 @@ fun CarMindTheme(
     displayScale: Float = 1.0f,
     liteGraphicsMode: Boolean = false,
     surfaceTexture: SurfaceTexture = SurfaceTexture.CLEAN_MATTE,
+    appFontStyle: TitleFontStyle = TitleFontStyle.CAIRO,
     updateGlobalColors: Boolean = true,
     content: @Composable () -> Unit
 ) {
     if (updateGlobalColors) {
         CarColors.applyPalette(palette)
+        applyAppTypographyFont(appFontStyle)
         SideEffect {
             CarColors.applyPalette(palette)
+            applyAppTypographyFont(appFontStyle)
         }
     }
 
@@ -125,7 +134,8 @@ fun CarMindTheme(
         LocalCarThemeAccent provides themeAccent,
         LocalCarDisplayScale provides safeScale,
         LocalCarLiteGraphics provides liteGraphicsMode,
-        LocalCarSurfaceTexture provides surfaceTexture
+        LocalCarSurfaceTexture provides surfaceTexture,
+        LocalCarAppFontStyle provides appFontStyle
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

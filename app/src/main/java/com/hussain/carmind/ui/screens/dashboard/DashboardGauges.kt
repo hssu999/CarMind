@@ -77,6 +77,7 @@ import com.hussain.carmind.ui.state.TelemetrySeverity
 import com.hussain.carmind.ui.theme.CarColors
 import com.hussain.carmind.ui.theme.CarTypography
 import com.hussain.carmind.ui.theme.LocalCarLiteGraphics
+import com.hussain.carmind.ui.theme.LocalGaugeSmoothness
 import com.hussain.carmind.ui.theme.Typography
 import kotlin.math.PI
 import kotlin.math.abs
@@ -181,14 +182,16 @@ fun HeroDialCanvasGauge(
     useScaleKAbbreviation: Boolean = false,
     footerContent: (@Composable () -> Unit)? = null
 ) {
+    val liteMode = LocalCarLiteGraphics.current
+    val gaugeSmoothness = LocalGaugeSmoothness.current
+    val gaugeAnimSpec = rememberGaugeAnimationSpec(gaugeSmoothness, liteMode)
     val animatedProgress: State<Float> = animateFloatAsState(
         targetValue = normalizedTarget.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        animationSpec = gaugeAnimSpec,
         label = "HeroGaugeProgress"
     )
 
     val activeColor = severity.toCarColor()
-    val liteMode = LocalCarLiteGraphics.current
     val tickLabelColor = CarColors.TextSecondary
     val textMeasurer = rememberTextMeasurer()
     val effectiveMax = scaleMax ?: majorTickCount.coerceAtLeast(2).toFloat()
@@ -458,13 +461,15 @@ fun ArcCanvasGauge(
     modifier: Modifier = Modifier,
     extraNoteArabic: String? = null
 ) {
+    val liteMode = LocalCarLiteGraphics.current
+    val gaugeSmoothness = LocalGaugeSmoothness.current
+    val gaugeAnimSpec = rememberGaugeAnimationSpec(gaugeSmoothness, liteMode)
     val animatedProgress: State<Float> = animateFloatAsState(
         targetValue = normalizedTarget.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        animationSpec = gaugeAnimSpec,
         label = "ArcGaugeProgress"
     )
     val activeColor = severity.toCarColor()
-    val liteMode = LocalCarLiteGraphics.current
 
     GaugeCardShell(
         titleArabic = titleArabic,
@@ -625,14 +630,18 @@ fun FuelTrimCanvasGauge(
     val worstSeverity = listOf(stftSeverity, ltftSeverity).maxByOrNull { it.ordinal }
         ?: TelemetrySeverity.INACTIVE
 
+    val liteMode = LocalCarLiteGraphics.current
+    val gaugeSmoothness = LocalGaugeSmoothness.current
+    val gaugeAnimSpec = rememberGaugeAnimationSpec(gaugeSmoothness, liteMode)
+
     val stftAnimated: State<Float> = animateFloatAsState(
         targetValue = (stftPercent / 25f).coerceIn(-1f, 1f),
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        animationSpec = gaugeAnimSpec,
         label = "StftBar"
     )
     val ltftAnimated: State<Float> = animateFloatAsState(
         targetValue = (ltftPercent / 25f).coerceIn(-1f, 1f),
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        animationSpec = gaugeAnimSpec,
         label = "LtftBar"
     )
 
@@ -1301,12 +1310,14 @@ fun SupercarLinearRpmBar(
 ) {
     val palette = LocalCarColorPalette.current
     val liteMode = LocalCarLiteGraphics.current
+    val gaugeSmoothness = LocalGaugeSmoothness.current
+    val gaugeAnimSpec = rememberGaugeAnimationSpec(gaugeSmoothness, liteMode)
     val safeMax = maxRpm.coerceAtLeast(4000f)
     val safeRedline = redlineStartRpm.coerceIn(safeMax * 0.55f, safeMax * 0.95f)
     val targetFrac = (rpmValue / safeMax).coerceIn(0f, 1f)
     val animatedFrac: State<Float> = animateFloatAsState(
         targetValue = targetFrac,
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        animationSpec = gaugeAnimSpec,
         label = "SupercarRpmFrac"
     )
     val isRedline = rpmValue >= safeRedline

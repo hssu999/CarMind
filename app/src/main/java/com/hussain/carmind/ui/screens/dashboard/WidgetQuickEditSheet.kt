@@ -91,6 +91,7 @@ fun WidgetQuickEditBottomSheet(
     onSaveWidget: (WidgetConfig) -> Unit,
     onApplyToWholePage: (WidgetConfig) -> Unit,
     onOpenAdvancedEditor: (WidgetConfig) -> Unit,
+    onOpenFormatPainter: (WidgetConfig) -> Unit = {},
     onChangeSensor: () -> Unit,
     onStartMoveOrSwap: () -> Unit,
     onDeleteWidget: () -> Unit
@@ -185,6 +186,12 @@ fun WidgetQuickEditBottomSheet(
                                 icon = CarMindIcons.Swap,
                                 tint = CarColors.Cyan,
                                 onClick = onStartMoveOrSwap
+                            )
+                            QuickActionMiniChip(
+                                label = "نسخ التنسيق",
+                                icon = CarMindIcons.Copy,
+                                tint = CarColors.Cyan,
+                                onClick = { onOpenFormatPainter(draft) }
                             )
                             QuickActionMiniChip(
                                 label = "متقدم",
@@ -754,9 +761,17 @@ fun WidgetQuickEditBottomSheet(
                         }
                     }
 
-                    // 6) Full-Card Alert Fill
+                    // 6) Dynamic Color Morphing + Full-Card Alert Fill
                     SettingSwitchRow(
-                        title = "6) التلوّن الانفجاري عند الخطر (Full-Card Alert)",
+                        title = "6) تلوين ديناميكي متدرج (Dynamic Morph)",
+                        subtitle = "تدرج سلس للون العداد مع تغير القراءة (أزرق بارد -> أخضر مثالي -> كهرماني -> أحمر خطر)",
+                        checked = style.dynamicColorMorphing,
+                        onCheckedChange = {
+                            draft = draft.copy(style = style.copy(dynamicColorMorphing = it))
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = "7) التلوّن الانفجاري عند الخطر (Full-Card Alert)",
                         subtitle = "تلوّن خلفية البطاقة بالكامل بالأحمر أو الأصفر الفاقع عند دخول نطاق التحذير أو الردلاين",
                         checked = style.fullCardAlertFill,
                         onCheckedChange = {
@@ -831,8 +846,8 @@ private fun QuickActionMiniChip(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = CarColors.SurfaceElevated,
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-        modifier = Modifier.heightIn(min = 38.dp)
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.40f)),
+        modifier = Modifier.heightIn(min = 44.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),

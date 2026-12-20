@@ -4,6 +4,7 @@ import com.hussain.carmind.data.alerts.ConditionalAlertJsonSerializer
 import com.hussain.carmind.data.dashboard.DashboardConfigJsonSerializer
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 import com.hussain.carmind.ui.theme.CarThemePresets
 import org.json.JSONArray
 import org.json.JSONObject
@@ -113,6 +114,12 @@ object CarMindBackupSerializer {
             put("customWarningOverrideHex", preferences.customWarningOverrideHex ?: "")
             put("customDangerOverrideHex", preferences.customDangerOverrideHex ?: "")
             put("updateManifestUrl", preferences.updateManifestUrl)
+            put("autoLaunchOnEngineStart", preferences.autoLaunchOnEngineStart)
+            put("appFontStyle", preferences.appFontStyle.name)
+            put(
+                "customDashboardPresetsJson",
+                DashboardConfigJsonSerializer.customPresetsToJson(preferences.customDashboardPresets)
+            )
         }
 
         val dashJson = JSONObject(DashboardConfigJsonSerializer.toJson(dashboardConfig))
@@ -420,6 +427,20 @@ object CarMindBackupSerializer {
                     prefsObj.optString("updateManifestUrl", "").trim()
                 } else {
                     currentPreferences.updateManifestUrl
+                },
+                autoLaunchOnEngineStart = prefsObj.optBoolean(
+                    "autoLaunchOnEngineStart",
+                    currentPreferences.autoLaunchOnEngineStart
+                ),
+                appFontStyle = TitleFontStyle.entries.firstOrNull {
+                    it.name == prefsObj.optString("appFontStyle", currentPreferences.appFontStyle.name)
+                } ?: currentPreferences.appFontStyle,
+                customDashboardPresets = if (prefsObj.has("customDashboardPresetsJson")) {
+                    DashboardConfigJsonSerializer.customPresetsFromJson(
+                        prefsObj.optString("customDashboardPresetsJson", "")
+                    )
+                } else {
+                    currentPreferences.customDashboardPresets
                 }
             )
         } else {

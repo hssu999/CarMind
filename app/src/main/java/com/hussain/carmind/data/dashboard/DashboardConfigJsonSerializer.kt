@@ -1,11 +1,13 @@
 package com.hussain.carmind.data.dashboard
 
 import com.hussain.carmind.domain.dashboard.AlertToneType
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.DashboardGlobalSettings
 import com.hussain.carmind.domain.dashboard.DashboardLayoutStyle
 import com.hussain.carmind.domain.dashboard.DashboardPage
 import com.hussain.carmind.domain.dashboard.GaugePointerStyle
+import com.hussain.carmind.domain.dashboard.GaugeSmoothnessPreset
 import com.hussain.carmind.domain.dashboard.GaugeZone
 import com.hussain.carmind.domain.dashboard.NeedleThemeMode
 import com.hussain.carmind.domain.dashboard.NumberFontStyle
@@ -87,6 +89,10 @@ object DashboardConfigJsonSerializer {
         put("autoSwitchPageOnAlert", settings.autoSwitchPageOnAlert)
         put("autoFitScreenHeight", settings.autoFitScreenHeight)
         put("surfaceTexture", settings.surfaceTexture.name)
+        put("gaugeSmoothness", settings.gaugeSmoothness.name)
+        put("globalDynamicColorMorphing", settings.globalDynamicColorMorphing)
+        put("safeMarginHorizontalDp", settings.safeMarginHorizontalDp)
+        put("safeMarginVerticalDp", settings.safeMarginVerticalDp)
     }
 
     private fun parseGlobalSettings(obj: JSONObject): DashboardGlobalSettings {
@@ -104,11 +110,60 @@ object DashboardConfigJsonSerializer {
             hudModeEnabled = obj.optBoolean("hudModeEnabled", defaults.hudModeEnabled),
             showPageTabs = obj.optBoolean("showPageTabs", defaults.showPageTabs),
             showConnectionBanner = obj.optBoolean("showConnectionBanner", defaults.showConnectionBanner),
-            gridSpacingDp = obj.optInt("gridSpacingDp", defaults.gridSpacingDp).coerceIn(4, 24),
+            gridSpacingDp = obj.optInt("gridSpacingDp", defaults.gridSpacingDp).coerceIn(2, 24),
             autoSwitchPageOnAlert = obj.optBoolean("autoSwitchPageOnAlert", defaults.autoSwitchPageOnAlert),
             autoFitScreenHeight = obj.optBoolean("autoFitScreenHeight", defaults.autoFitScreenHeight),
-            surfaceTexture = enumValueOrDefault(obj.optString("surfaceTexture"), defaults.surfaceTexture)
+            surfaceTexture = enumValueOrDefault(obj.optString("surfaceTexture"), defaults.surfaceTexture),
+            gaugeSmoothness = enumValueOrDefault(obj.optString("gaugeSmoothness"), defaults.gaugeSmoothness),
+            globalDynamicColorMorphing = obj.optBoolean("globalDynamicColorMorphing", defaults.globalDynamicColorMorphing),
+            safeMarginHorizontalDp = obj.optInt("safeMarginHorizontalDp", defaults.safeMarginHorizontalDp).coerceIn(0, 24),
+            safeMarginVerticalDp = obj.optInt("safeMarginVerticalDp", defaults.safeMarginVerticalDp).coerceIn(0, 24)
         )
+    }
+
+    fun pageToJsonObject(page: DashboardPage): JSONObject = pageToJson(page)
+
+    fun parsePageJsonObject(obj: JSONObject): DashboardPage? = parsePage(obj)
+
+    fun customPresetsToJson(presets: List<CustomDashboardPreset>): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", preset.id)
+                    put("name", preset.name)
+                    put("savedAtMs", preset.savedAtMs)
+                    put("page", pageToJson(preset.page))
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun customPresetsFromJson(raw: String?): List<CustomDashboardPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    val pageObj = obj.optJSONObject("page") ?: continue
+                    val page = parsePage(pageObj) ?: continue
+                    if (id.isNotEmpty() && name.isNotEmpty()) {
+                        add(
+                            CustomDashboardPreset(
+                                id = id,
+                                name = name,
+                                savedAtMs = obj.optLong("savedAtMs", 0L),
+                                page = page
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun pageToJson(page: DashboardPage): JSONObject = JSONObject().apply {
@@ -240,6 +295,8 @@ object DashboardConfigJsonSerializer {
         put("gaugeVisualScale", style.gaugeVisualScale.toDouble())
         put("statsFontSizeSp", style.statsFontSizeSp.toDouble())
         put("cardHeightScale", style.cardHeightScale.toDouble())
+        put("dynamicColorMorphing", style.dynamicColorMorphing)
+        put("borderOpacity", style.borderOpacity.toDouble())
     }
 
     private fun parseStyle(obj: JSONObject): WidgetStyle {
@@ -327,7 +384,10 @@ object DashboardConfigJsonSerializer {
             statsFontSizeSp = obj.optDouble("statsFontSizeSp", defaults.statsFontSizeSp.toDouble())
                 .toFloat().coerceIn(9f, 20f),
             cardHeightScale = obj.optDouble("cardHeightScale", defaults.cardHeightScale.toDouble())
-                .toFloat().coerceIn(0.75f, 1.60f)
+                .toFloat().coerceIn(0.75f, 1.60f),
+            dynamicColorMorphing = obj.optBoolean("dynamicColorMorphing", defaults.dynamicColorMorphing),
+            borderOpacity = obj.optDouble("borderOpacity", defaults.borderOpacity.toDouble())
+                .toFloat().coerceIn(0f, 1f)
         )
     }
 

@@ -2,8 +2,10 @@ package com.hussain.carmind.data.preferences
 
 import com.hussain.carmind.domain.alerts.ConditionalAlertDefaults
 import com.hussain.carmind.domain.alerts.ConditionalAlertRule
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 import com.hussain.carmind.domain.performance.PerformanceRunRecord
 import com.hussain.carmind.ui.theme.CarMindColorPalette
 import com.hussain.carmind.ui.theme.CarThemeCatalog
@@ -459,7 +461,12 @@ data class CarMindPreferences(
     val customNeedleOverrideHex: String? = null,
     val customWarningOverrideHex: String? = null,
     val customDangerOverrideHex: String? = null,
-    val updateManifestUrl: String = DEFAULT_UPDATE_MANIFEST_URL
+    val updateManifestUrl: String = DEFAULT_UPDATE_MANIFEST_URL,
+    // v1.5: Auto-launch opt-in (OFF by default), persisted supported PIDs per vehicle, custom presets, app-wide Arabic font
+    val autoLaunchOnEngineStart: Boolean = false,
+    val knownSupportedSensorsByVehicle: Map<Long, Set<String>> = emptyMap(),
+    val customDashboardPresets: List<CustomDashboardPreset> = emptyList(),
+    val appFontStyle: TitleFontStyle = TitleFontStyle.CAIRO
 ) {
     fun resolvePalette(
         isSportMode: Boolean,
@@ -642,4 +649,8 @@ interface UserPreferencesRepository {
         dangerHex: String?
     ) {}
     suspend fun setUpdateManifestUrl(url: String) {}
+    suspend fun setAutoLaunchOnEngineStart(enabled: Boolean) {}
+    suspend fun setKnownSupportedSensors(vehicleId: Long, sensorIds: Set<String>) {}
+    suspend fun saveCustomDashboardPresets(presets: List<CustomDashboardPreset>) {}
+    suspend fun setAppFontStyle(style: TitleFontStyle) {}
 }

@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import com.hussain.carmind.MainActivity
 import com.hussain.carmind.R
 import com.hussain.carmind.appContainer
+import com.hussain.carmind.data.obd.AutoLaunchGate
 import com.hussain.carmind.data.obd.ObdPermissions
 import com.hussain.carmind.data.preferences.AutoLaunchTarget
 import com.hussain.carmind.data.preferences.CarMindPreferences
@@ -70,6 +71,9 @@ class ObdTripForegroundService : Service() {
     private var standbyBackoffIndex = 0
     @Volatile
     private var lastAutoBringToForegroundMs = 0L
+    private val autoLaunchGate = AutoLaunchGate()
+    private var lastNotificationTitle: String = ""
+    private var lastNotificationBody: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -273,6 +277,10 @@ class ObdTripForegroundService : Service() {
             is ObdConnectionState.Connected -> {
                 btEngine.onHostWakeupCheck(lastKnownAddress = address, forceProbe = true)
             }
+            is ObdConnectionState.AdapterStandbyIgnitionOff -> {
+                // Keep Bluetooth connected in calm standby — never reconnect in a loop.
+                Unit
+            }
             is ObdConnectionState.Connecting,
             is ObdConnectionState.Initializing -> Unit
             is ObdConnectionState.Disconnected,
@@ -323,7 +331,7 @@ class ObdTripForegroundService : Service() {
                 val didAttempt = attemptStandbyWakeConnect(forceCheckNow = false)
                 if (didAttempt) {
                     val conn = applicationContext.appContainer.bluetoothObdEngine.connectionState.value
-                    if (conn is ObdConnectionState.Connected) {
+                    if (conn is ObdConnectionState.Connected || conn is ObdConnectionState.AdapterStandbyIgnitionOff) {
                         standbyBackoffIndex = 0
                     } else if (standbyBackoffIndex < STANDBY_BACKOFF_DELAYS_MS.lastIndex) {
                         standbyBackoffIndex++
@@ -349,7 +357,7 @@ class ObdTripForegroundService : Service() {
         btEngine.setAutoReconnectEnabled(true)
 
         val curState = btEngine.connectionState.value
-        if (curState is ObdConnectionState.Connected) {
+        if (curState is ObdConnectionState.Connected || curState is ObdConnectionState.AdapterStandbyIgnitionOff) {
             standbyBackoffIndex = 0
             return false
         }
@@ -367,6 +375,7 @@ class ObdTripForegroundService : Service() {
             if (explicitStopRequested) return@withLock false
             val recheck = btEngine.connectionState.value
             if (recheck is ObdConnectionState.Connected ||
+                recheck is ObdConnectionState.AdapterStandbyIgnitionOff ||
                 recheck is ObdConnectionState.Connecting ||
                 recheck is ObdConnectionState.Initializing
             ) {
@@ -482,7 +491,9 @@ class ObdTripForegroundService : Service() {
                         ) {
                             val result = btEngine.connect(targetAddress)
                             if (result.isSuccess) break
-                        } else if (btEngine.connectionState.value is ObdConnectionState.Connected) {
+                        } else if (btEngine.connectionState.value is ObdConnectionState.Connected ||
+                            btEngine.connectionState.value is ObdConnectionState.AdapterStandbyIgnitionOff
+                        ) {
                             break
                         }
                     }
@@ -522,6 +533,14 @@ class ObdTripForegroundService : Service() {
                 }
 
                 val isConnNow = conn is ObdConnectionState.Connected
+                val shouldAutoLaunchNow = autoLaunchGate.onConnectionStateChanged(
+                    state = conn,
+                    autoLaunchEnabled = prefs.autoLaunchOnEngineStart,
+                    isUiVisible = MainActivity.isActivityVisible
+                )
+                if (conn is ObdConnectionState.AdapterStandbyIgnitionOff) {
+                    standbyBackoffIndex = 0
+                }
                 if (isConnNow && !wasConnectedInService) {
                     wasConnectedInService = true
                     standbyBackoffIndex = 0
@@ -534,19 +553,20 @@ class ObdTripForegroundService : Service() {
                             name = connectedDev.name
                         )
                     }
-                    if (prefs.autoLaunchTarget == AutoLaunchTarget.FLOATING_HUD &&
+                    if (prefs.autoLaunchOnEngineStart &&
+                        prefs.autoLaunchTarget == AutoLaunchTarget.FLOATING_HUD &&
                         !prefs.floatingHudAutoOnDangerOnly &&
                         !prefs.floatingHudEnabled &&
                         ObdPermissions.hasOverlayPermission(this@ObdTripForegroundService)
                     ) {
                         container.userPreferencesRepository.setFloatingHudEnabled(true)
                     }
-                    if (prefs.engineMode == ObdEngineMode.BLUETOOTH) {
-                        bringUiToForegroundAfterHandshakeIfEligible(prefs)
-                    }
                     scheduleSilentDtcCheck(mode = prefs.engineMode)
                 } else if (!isConnNow) {
                     wasConnectedInService = false
+                }
+                if (prefs.engineMode == ObdEngineMode.BLUETOOTH && shouldAutoLaunchNow) {
+                    bringUiToForegroundAfterHandshakeIfEligible(prefs)
                 }
 
                 val activeEngine = container.obdEngineFor(prefs.engineMode)
@@ -610,7 +630,9 @@ class ObdTripForegroundService : Service() {
                     conn is ObdConnectionState.Connected && mode == ObdEngineMode.MOCK ->
                         "CarMind • وضع المحاكاة نشط"
                     conn is ObdConnectionState.Connected ->
-                        "CarMind • متصل بالسيارة (OBD2)"
+                        "CarMind • متصل بالسيارة • المحرك نشط"
+                    conn is ObdConnectionState.AdapterStandbyIgnitionOff ->
+                        "CarMind • القطعة متصلة • السلف مطفأ"
                     conn is ObdConnectionState.Connecting || conn is ObdConnectionState.Initializing ->
                         "CarMind • جاري الاتصال بمحول OBD2..."
                     mode == ObdEngineMode.BLUETOOTH && keepSilentGuardAlive ->
@@ -620,25 +642,38 @@ class ObdTripForegroundService : Service() {
                 }
 
                 val distStr = String.format(Locale.US, "%.1f", trip.distanceKm)
-                val body = if (conn is ObdConnectionState.Connected) {
-                    "حرارة المحرك: ${tel.coolantTemp}°C • مسافة الرحلة: $distStr km • السرعة: ${tel.speed} km/h"
-                } else if (trip.phase == TripRecorderPhase.PAUSED_WAITING_RESUME) {
-                    "مسافة الرحلة المسجلة: $distStr km — ستُحفظ تلقائياً إذا لم يُستأنف التشغيل"
-                } else if (mode == ObdEngineMode.BLUETOOTH && keepSilentGuardAlive) {
-                    "مراقبة البلوتوث نشطة في الخلفية — سيبدأ الاستطلاع وتظهر الواجهة فور استيقاظ المحول"
-                } else {
-                    "الخدمة الخلفية جاهزة لتسجيل الرحلات وحماية المحرك"
+                val body = when {
+                    conn is ObdConnectionState.Connected ->
+                        "حرارة المحرك: ${tel.coolantTemp}°C • مسافة الرحلة: $distStr km • السرعة: ${tel.speed} km/h"
+                    conn is ObdConnectionState.AdapterStandbyIgnitionOff -> {
+                        val voltStr = conn.batteryVoltage?.let {
+                            " • البطارية ${String.format(Locale.US, "%.1fV", it)}"
+                        }.orEmpty()
+                        "وضع السكون الهادئ$voltStr — بانتظار تشغيل المحرك"
+                    }
+                    trip.phase == TripRecorderPhase.PAUSED_WAITING_RESUME ->
+                        "مسافة الرحلة المسجلة: $distStr km — ستُحفظ تلقائياً إذا لم يُستأنف التشغيل"
+                    mode == ObdEngineMode.BLUETOOTH && keepSilentGuardAlive ->
+                        "مراقبة البلوتوث نشطة في الخلفية بدون إزعاج"
+                    else ->
+                        "الخدمة الخلفية جاهزة لتسجيل الرحلات وحماية المحرك"
                 }
 
-                val notification = buildNotification(title = title, body = body)
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                manager?.notify(NOTIFICATION_ID, notification)
+                // Avoid repeated notification update spam while sitting quietly in standby.
+                if (title != lastNotificationTitle || body != lastNotificationBody) {
+                    lastNotificationTitle = title
+                    lastNotificationBody = body
+                    val notification = buildNotification(title = title, body = body)
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    manager?.notify(NOTIFICATION_ID, notification)
+                }
             }
         }
     }
 
     private fun bringUiToForegroundAfterHandshakeIfEligible(prefs: CarMindPreferences) {
         if (explicitStopRequested) return
+        if (!prefs.autoLaunchOnEngineStart) return
         if (prefs.autoLaunchTarget == AutoLaunchTarget.FLOATING_HUD &&
             ObdPermissions.hasOverlayPermission(this)
         ) {

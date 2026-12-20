@@ -418,10 +418,11 @@ private fun CarNavigationRail(
     val statusDotColor = when (uiState.connectionState) {
         is ObdConnectionState.Connected ->
             if (uiState.isMockMode) CarColors.Cyan else CarColors.Emerald
+        is ObdConnectionState.AdapterStandbyIgnitionOff,
         is ObdConnectionState.Connecting,
         is ObdConnectionState.Initializing -> CarColors.Amber
         is ObdConnectionState.Error -> CarColors.Crimson
-        ObdConnectionState.Disconnected -> CarColors.TextMuted
+        ObdConnectionState.Disconnected -> CarColors.Crimson.copy(alpha = 0.72f)
     }
 
     Surface(

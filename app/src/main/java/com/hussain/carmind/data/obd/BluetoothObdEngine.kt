@@ -99,8 +99,17 @@ class BluetoothObdEngine(
     private val _unsupportedSensorIds = MutableStateFlow<Set<String>>(emptySet())
     override val unsupportedSensorIds: StateFlow<Set<String>> = _unsupportedSensorIds.asStateFlow()
 
+    private val _knownSupportedSensorIds = MutableStateFlow<Set<String>>(emptySet())
+    override val knownSupportedSensorIds: StateFlow<Set<String>> = _knownSupportedSensorIds.asStateFlow()
+
     private val _connectionLogs = MutableStateFlow<List<ConnectionLogEntry>>(emptyList())
     override val connectionLogs: StateFlow<List<ConnectionLogEntry>> = _connectionLogs.asStateFlow()
+
+    override fun setKnownSupportedSensorIds(sensorIds: Set<String>) {
+        if (sensorIds.isEmpty()) return
+        _knownSupportedSensorIds.value = _knownSupportedSensorIds.value + sensorIds
+        _unsupportedSensorIds.value = _unsupportedSensorIds.value - sensorIds
+    }
 
     @Volatile
     private var connectionMode: BluetoothConnectionMode = BluetoothConnectionMode.AUTO
@@ -123,6 +132,8 @@ class BluetoothObdEngine(
     @Volatile
     private var watchdogJob: Job? = null
     @Volatile
+    private var standbyProbeJob: Job? = null
+    @Volatile
     private var reconnectJob: Job? = null
     @Volatile
     private var discoveryTimeoutJob: Job? = null
@@ -143,10 +154,15 @@ class BluetoothObdEngine(
     @Volatile
     private var lastConnectedDeviceName: String = "OBD-II"
     @Volatile
+    private var lastConnectedDevice: ObdDevice? = null
+    @Volatile
+    private var lastProtocolDescription: String = ""
+    @Volatile
     private var lastValidObdResponseMs: Long = 0L
     @Volatile
     private var lastWakeupCheckMs: Long = 0L
     private val reconnectLock = Any()
+    private val standbyTracker = EcuStandbyTracker()
 
     private var discoveryReceiver: BroadcastReceiver? = null
     private var activeBleScanCallback: ScanCallback? = null
@@ -215,9 +231,31 @@ class BluetoothObdEngine(
                     }
                 }
 
+                is ObdConnectionState.AdapterStandbyIgnitionOff -> {
+                    // Bluetooth link is healthy while ignition is OFF; never disconnect/reconnect in a loop.
+                    // Run at most one gentle ECU probe when the screen wakes up.
+                    val standby = _connectionState.value as? ObdConnectionState.AdapterStandbyIgnitionOff
+                        ?: return@launch
+                    if (forceProbe) {
+                        engineScope.launch {
+                            performSingleStandbyProbe(standby.device, standby.protocolDescription)
+                        }
+                    }
+                    return@launch
+                }
+
                 is ObdConnectionState.Connected -> {
                     val silentElapsedMs = clockMillis() - lastValidObdResponseMs
                     if (silentElapsedMs >= WATCHDOG_STALE_TIMEOUT_MS) {
+                        val adapterAliveVoltage = probeAdapterVoltageOnly()
+                        if (adapterAliveVoltage != null) {
+                            enterStandbyMode(
+                                device = lastConnectedDevice ?: (_connectionState.value as? ObdConnectionState.Connected)?.device,
+                                batteryVoltage = adapterAliveVoltage,
+                                protocolDescription = lastProtocolDescription
+                            )
+                            return@launch
+                        }
                         appendLog(
                             step = "استيقاظ الشاشة (Watchdog)",
                             outcome = "تجمّد الاتصال لمدة ${silentElapsedMs / 1000} ثوانٍ — إعادة الاتصال الصامت",
@@ -257,7 +295,11 @@ class BluetoothObdEngine(
 
     override fun onAdapterDisconnectedBySystem(deviceAddress: String) {
         val normalized = deviceAddress.trim().uppercase(Locale.US)
-        val activeConnectedAddr = (_connectionState.value as? ObdConnectionState.Connected)?.device?.address
+        val activeConnectedAddr = when (val st = _connectionState.value) {
+            is ObdConnectionState.Connected -> st.device.address
+            is ObdConnectionState.AdapterStandbyIgnitionOff -> st.device.address
+            else -> null
+        }
         val currentTarget = lastTargetAddress
         val matchesActive = normalized.isBlank() ||
             activeConnectedAddr.equals(normalized, ignoreCase = true) ||
@@ -514,7 +556,8 @@ class BluetoothObdEngine(
         withContext(dispatcherProvider.io) {
             val trimmedInput = deviceAddress.trim().uppercase(Locale.US)
             if (fromAutoReconnect &&
-                _connectionState.value is ObdConnectionState.Connected &&
+                (_connectionState.value is ObdConnectionState.Connected ||
+                    _connectionState.value is ObdConnectionState.AdapterStandbyIgnitionOff) &&
                 activeTransport?.isConnected == true &&
                 lastTargetAddress.equals(trimmedInput, ignoreCase = true)
             ) {
@@ -680,25 +723,64 @@ class BluetoothObdEngine(
                         overrideType = resolvedType
                     )
 
+                    val fullProtocolDesc = "$protocolDescription • ${transport.transportName}"
                     lastConnectedDeviceName = connectedDevice.name
+                    lastConnectedDevice = connectedDevice
+                    lastProtocolDescription = fullProtocolDesc
                     hadConnectedSession = true
                     lastValidObdResponseMs = clockMillis()
+                    standbyTracker.reset()
                     _isAutoReconnecting.value = false
 
-                    _connectionState.value = ObdConnectionState.Connected(
-                        device = connectedDevice,
-                        protocolDescription = "$protocolDescription • ${transport.transportName}"
-                    )
+                    val initialProbe = probeAdapterAndEcu()
+                    if (initialProbe.transportLost) {
+                        closeConnectionLocked()
+                        return@withLock failWithError(ObdError.SocketDisconnected("Adapter link lost after init"))
+                    }
 
-                    appendLog(
-                        step = "النتيجة النهائية",
-                        outcome = "متصل وجاهز عبر ${transport.transportDetail}",
-                        isSuccess = true
-                    )
+                    if (!initialProbe.ecuResponding) {
+                        // Adapter is powered & answered ATRV, but vehicle ignition is OFF.
+                        // Keep Bluetooth connected calmly in standby instead of reconnect-looping!
+                        val currentTel = _telemetry.value
+                        _telemetry.value = currentTel.copy(
+                            rpm = 0,
+                            speed = 0,
+                            maf = 0f,
+                            fuelEconomy = 0f,
+                            batteryVoltage = initialProbe.batteryVoltage ?: currentTel.batteryVoltage,
+                            timestampMillis = clockMillis()
+                        )
+                        _connectionState.value = ObdConnectionState.AdapterStandbyIgnitionOff(
+                            device = connectedDevice,
+                            batteryVoltage = initialProbe.batteryVoltage,
+                            protocolDescription = fullProtocolDesc
+                        )
+                        val voltLabel = initialProbe.batteryVoltage?.let {
+                            " • ${String.format(Locale.US, "%.1fV", it)}"
+                        }.orEmpty()
+                        appendLog(
+                            step = "وضع السكون (السلف مطفأ)",
+                            outcome = "القطعة متصلة عبر ${transport.transportDetail}$voltLabel — لا استجابة من ECU، فحص هادئ كل 12 ثانية",
+                            isSuccess = true
+                        )
+                        startStandbyProbeLoop(connectedDevice, fullProtocolDesc)
+                        Result.success(Unit)
+                    } else {
+                        _connectionState.value = ObdConnectionState.Connected(
+                            device = connectedDevice,
+                            protocolDescription = fullProtocolDesc
+                        )
 
-                    startPollingLoop()
-                    startWatchdogLoop(normalizedAddress)
-                    Result.success(Unit)
+                        appendLog(
+                            step = "النتيجة النهائية",
+                            outcome = "متصل وجاهز عبر ${transport.transportDetail}",
+                            isSuccess = true
+                        )
+
+                        startPollingLoop()
+                        startWatchdogLoop(normalizedAddress)
+                        Result.success(Unit)
+                    }
                 } catch (cancel: CancellationException) {
                     closeConnectionLocked()
                     _connectionState.value = ObdConnectionState.Disconnected
@@ -1289,16 +1371,27 @@ class BluetoothObdEngine(
                     else -> dynamicPollingIntervalMs.coerceAtLeast(MIN_POLLING_INTERVAL_MS)
                 }
 
-                val stepError = pollTelemetryCycle(
+                val stepResult = pollTelemetryCycle(
                     cycle = cycle,
                     baseIntervalMs = interval,
                     highSpeedTurbo = isTurbo,
                     sportFocused = isSport,
                     pollAllFast = isChartsFast
                 )
-                if (stepError != null) {
-                    handlePollingTransportError(stepError)
-                    break
+                when (stepResult) {
+                    is PollCycleOutcome.Continue -> Unit
+                    is PollCycleOutcome.EnteredStandby -> {
+                        enterStandbyMode(
+                            device = lastConnectedDevice,
+                            batteryVoltage = stepResult.batteryVoltage,
+                            protocolDescription = lastProtocolDescription
+                        )
+                        break
+                    }
+                    is PollCycleOutcome.TransportError -> {
+                        handlePollingTransportError(stepResult.error)
+                        break
+                    }
                 }
 
                 cycle = (cycle + 1) % 1000
@@ -1307,13 +1400,19 @@ class BluetoothObdEngine(
         }
     }
 
+    private sealed interface PollCycleOutcome {
+        data object Continue : PollCycleOutcome
+        data class EnteredStandby(val batteryVoltage: Float?) : PollCycleOutcome
+        data class TransportError(val error: ObdError) : PollCycleOutcome
+    }
+
     private suspend fun pollTelemetryCycle(
         cycle: Int,
         baseIntervalMs: Long,
         highSpeedTurbo: Boolean,
         sportFocused: Boolean,
         pollAllFast: Boolean
-    ): ObdError? {
+    ): PollCycleOutcome {
         val current = _telemetry.value
         val neededCommands = when {
             highSpeedTurbo -> TURBO_PERFORMANCE_COMMANDS
@@ -1353,6 +1452,10 @@ class BluetoothObdEngine(
         var absoluteLoadPercent = current.absoluteLoadPercent
         var pingSumMs = 0L
         var pingCount = 0
+        var ecuAttempted = 0
+        var ecuSucceeded = 0
+        val cycleFailedCommands = mutableListOf<Pair<String, Int>>()
+        val cycleSucceededSensorIds = mutableSetOf<String>()
 
         val cycleStartMs = clockMillis()
         for (cmd in neededCommands) {
@@ -1378,13 +1481,18 @@ class BluetoothObdEngine(
 
             val queryStartMs = clockMillis()
             val resp = queryPidSafely(cmd)
-                ?: return ObdError.SocketDisconnected("OBD query failed for $cmd due to closed transport")
+                ?: return PollCycleOutcome.TransportError(
+                    ObdError.SocketDisconnected("OBD query failed for $cmd due to closed transport")
+                )
             val queryEndMs = clockMillis()
             val queryElapsedMs = (queryEndMs - queryStartMs).coerceAtLeast(1L)
             pingSumMs += queryElapsedMs
             pingCount++
             polledOnceCommands.add(cmd)
             pollingScheduler.recordPolled(cmd, queryEndMs)
+
+            val isEcuCommand = cmd != Elm327Protocol.CMD_BATTERY_VOLTAGE
+            if (isEcuCommand) ecuAttempted++
 
             val parsedOk: Boolean = when (cmd) {
                 Elm327Protocol.CMD_RPM -> {
@@ -1430,7 +1538,9 @@ class BluetoothObdEngine(
                         true
                     } else {
                         val ecuResp = queryPidSafely(Elm327Protocol.CMD_CONTROL_MODULE_VOLTAGE)
-                            ?: return ObdError.SocketDisconnected("ECU voltage query failed")
+                            ?: return PollCycleOutcome.TransportError(
+                                ObdError.SocketDisconnected("ECU voltage query failed")
+                            )
                         val ecuV = ObdPidParser.parseControlModuleVoltage(ecuResp)
                         if (ecuV != null) {
                             batteryVoltage = ecuV
@@ -1509,14 +1619,56 @@ class BluetoothObdEngine(
 
             val affectedSensors = commandToSensorIds(cmd)
             if (parsedOk) {
+                if (isEcuCommand) ecuSucceeded++
                 unsupportedCommandCounts[cmd] = 0
-                if (affectedSensors.isNotEmpty() && _unsupportedSensorIds.value.any { it in affectedSensors }) {
-                    _unsupportedSensorIds.value = _unsupportedSensorIds.value - affectedSensors
+                if (affectedSensors.isNotEmpty()) {
+                    cycleSucceededSensorIds.addAll(affectedSensors)
                 }
             } else if (Elm327Protocol.isErrorResponse(resp)) {
-                unsupportedCommandCounts[cmd] = failCount + 1
-                if (affectedSensors.isNotEmpty()) {
-                    _unsupportedSensorIds.value = _unsupportedSensorIds.value + affectedSensors
+                cycleFailedCommands.add(cmd to failCount)
+            }
+        }
+
+        // Persist newly confirmed supported PIDs and protect against false "غير مدعوم" when ECU sleeps.
+        if (cycleSucceededSensorIds.isNotEmpty()) {
+            _knownSupportedSensorIds.value = _knownSupportedSensorIds.value + cycleSucceededSensorIds
+            if (_unsupportedSensorIds.value.any { it in cycleSucceededSensorIds }) {
+                _unsupportedSensorIds.value = _unsupportedSensorIds.value - cycleSucceededSensorIds
+            }
+        }
+
+        val shouldEnterStandby = standbyTracker.recordPollingCycle(
+            ecuAttempted = ecuAttempted,
+            ecuSucceeded = ecuSucceeded
+        )
+        if (shouldEnterStandby) {
+            // Confirm adapter is still powered via ATRV before deciding standby vs true BT drop.
+            val adapterVoltage = probeAdapterVoltageOnly()
+            if (adapterVoltage != null || activeTransport?.isConnected == true) {
+                return PollCycleOutcome.EnteredStandby(adapterVoltage ?: batteryVoltage.takeIf { it > 0f })
+            }
+            return PollCycleOutcome.TransportError(
+                ObdError.SocketDisconnected("Adapter unreachable during ignition-off check")
+            )
+        }
+
+        if (ecuSucceeded > 0) {
+            val knownNow = _knownSupportedSensorIds.value
+            for ((failedCmd, prevCount) in cycleFailedCommands) {
+                val nextCount = prevCount + 1
+                unsupportedCommandCounts[failedCmd] = nextCount
+                if (nextCount >= UNSUPPORTED_BACKOFF_THRESHOLD) {
+                    val sensorsToMark = commandToSensorIds(failedCmd).filter { sensorId ->
+                        standbyTracker.shouldMarkUnsupported(
+                            ecuSucceededInCycle = ecuSucceeded,
+                            sensorId = sensorId,
+                            knownSupported = knownNow,
+                            isStandby = false
+                        )
+                    }.toSet()
+                    if (sensorsToMark.isNotEmpty()) {
+                        _unsupportedSensorIds.value = _unsupportedSensorIds.value + sensorsToMark
+                    }
                 }
             }
         }
@@ -1525,7 +1677,8 @@ class BluetoothObdEngine(
             pollCustomPidsCycle(
                 cycle = cycle,
                 baseIntervalMs = baseIntervalMs,
-                pollAllFast = pollAllFast
+                pollAllFast = pollAllFast,
+                ecuAliveThisCycle = ecuSucceeded > 0
             )
         } else {
             customPidValuesCache
@@ -1573,13 +1726,14 @@ class BluetoothObdEngine(
             timestampMillis = clockMillis(),
             responsePingMs = avgPingMs
         )
-        return null
+        return PollCycleOutcome.Continue
     }
 
     private suspend fun pollCustomPidsCycle(
         cycle: Int,
         baseIntervalMs: Long,
-        pollAllFast: Boolean
+        pollAllFast: Boolean,
+        ecuAliveThisCycle: Boolean = true
     ): Map<String, Float> {
         val list = customPids
         if (list.isEmpty()) return customPidValuesCache
@@ -1630,12 +1784,21 @@ class BluetoothObdEngine(
                     mutable[pid.sensorId] = evaluated
                 }
                 unsupportedCommandCounts[backoffKey] = 0
+                _knownSupportedSensorIds.value = _knownSupportedSensorIds.value + pid.sensorId
                 if (pid.sensorId in _unsupportedSensorIds.value) {
                     _unsupportedSensorIds.value = _unsupportedSensorIds.value - pid.sensorId
                 }
             } else if (Elm327Protocol.isErrorResponse(resp) || extraction.errorArabic != null) {
                 unsupportedCommandCounts[backoffKey] = failCount + 1
-                _unsupportedSensorIds.value = _unsupportedSensorIds.value + pid.sensorId
+                val canMarkUnsupported = standbyTracker.shouldMarkUnsupported(
+                    ecuSucceededInCycle = if (ecuAliveThisCycle) 1 else 0,
+                    sensorId = pid.sensorId,
+                    knownSupported = _knownSupportedSensorIds.value,
+                    isStandby = _connectionState.value is ObdConnectionState.AdapterStandbyIgnitionOff
+                )
+                if (canMarkUnsupported && failCount + 1 >= UNSUPPORTED_BACKOFF_THRESHOLD) {
+                    _unsupportedSensorIds.value = _unsupportedSensorIds.value + pid.sensorId
+                }
             }
         }
 
@@ -1807,6 +1970,16 @@ class BluetoothObdEngine(
                 if (_connectionState.value !is ObdConnectionState.Connected) continue
                 val silentElapsedMs = clockMillis() - lastValidObdResponseMs
                 if (silentElapsedMs >= WATCHDOG_STALE_TIMEOUT_MS) {
+                    // Check if adapter is still powered (ignition OFF) before closing Bluetooth.
+                    val adapterVoltage = probeAdapterVoltageOnly()
+                    if (adapterVoltage != null) {
+                        enterStandbyMode(
+                            device = lastConnectedDevice ?: (_connectionState.value as? ObdConnectionState.Connected)?.device,
+                            batteryVoltage = adapterVoltage,
+                            protocolDescription = lastProtocolDescription
+                        )
+                        break
+                    }
                     appendLog(
                         step = "مراقب النبض (ACC Watchdog)",
                         outcome = "تجمّد الاتصال لمدة ${silentElapsedMs / 1000} ثوانٍ — إغلاق القناة وإعادة الاتصال الصامت",
@@ -1820,6 +1993,156 @@ class BluetoothObdEngine(
                     )
                     break
                 }
+            }
+        }
+    }
+
+    private data class AdapterEcuProbeResult(
+        val transportLost: Boolean,
+        val batteryVoltage: Float?,
+        val ecuResponding: Boolean
+    )
+
+    private suspend fun probeAdapterVoltageOnly(): Float? = commandMutex.withLock {
+        if (activeTransport?.isConnected != true) return@withLock null
+        val resp = executeCommandLocked(Elm327Protocol.CMD_BATTERY_VOLTAGE, Elm327Protocol.DEFAULT_TIMEOUT_MS)
+        resp.getOrNull()?.let(ObdPidParser::parseBatteryVoltage)
+    }
+
+    private suspend fun probeAdapterAndEcu(): AdapterEcuProbeResult = commandMutex.withLock {
+        if (activeTransport?.isConnected != true) {
+            return@withLock AdapterEcuProbeResult(transportLost = true, batteryVoltage = null, ecuResponding = false)
+        }
+        val atrvRes = executeCommandLocked(Elm327Protocol.CMD_BATTERY_VOLTAGE, Elm327Protocol.DEFAULT_TIMEOUT_MS)
+        val atrvErr = (atrvRes.exceptionOrNull() as? ObdException)?.error
+        if (atrvErr is ObdError.SocketDisconnected || atrvErr is ObdError.NotConnected) {
+            return@withLock AdapterEcuProbeResult(transportLost = true, batteryVoltage = null, ecuResponding = false)
+        }
+        val batteryV = atrvRes.getOrNull()?.let(ObdPidParser::parseBatteryVoltage)
+
+        val ping0100 = executeCommandLocked(Elm327Protocol.CMD_SUPPORTED_PIDS_01_20, Elm327Protocol.DEFAULT_TIMEOUT_MS)
+        val ping0100Err = (ping0100.exceptionOrNull() as? ObdException)?.error
+        if (ping0100Err is ObdError.SocketDisconnected || ping0100Err is ObdError.NotConnected) {
+            return@withLock AdapterEcuProbeResult(transportLost = true, batteryVoltage = batteryV, ecuResponding = false)
+        }
+        val body0100 = ping0100.getOrNull().orEmpty()
+        if (ping0100.isSuccess && body0100.isNotBlank() && !Elm327Protocol.isErrorResponse(body0100)) {
+            return@withLock AdapterEcuProbeResult(transportLost = false, batteryVoltage = batteryV, ecuResponding = true)
+        }
+
+        // Fallback single lightweight RPM ping in case 0100 was rejected transiently
+        val pingRpm = executeCommandLocked(Elm327Protocol.CMD_RPM, Elm327Protocol.DEFAULT_TIMEOUT_MS)
+        val pingRpmErr = (pingRpm.exceptionOrNull() as? ObdException)?.error
+        if (pingRpmErr is ObdError.SocketDisconnected || pingRpmErr is ObdError.NotConnected) {
+            return@withLock AdapterEcuProbeResult(transportLost = true, batteryVoltage = batteryV, ecuResponding = false)
+        }
+        val bodyRpm = pingRpm.getOrNull().orEmpty()
+        val ecuAlive = pingRpm.isSuccess && ObdPidParser.parseRpm(bodyRpm) != null
+        AdapterEcuProbeResult(transportLost = false, batteryVoltage = batteryV, ecuResponding = ecuAlive)
+    }
+
+    private fun enterStandbyMode(
+        device: ObdDevice?,
+        batteryVoltage: Float?,
+        protocolDescription: String
+    ) {
+        if (manualDisconnectRequested || isConnectCancelled) return
+        val targetDevice = device ?: return
+        pollingJob?.cancel()
+        pollingJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        standbyTracker.reset()
+
+        val currentTel = _telemetry.value
+        val resolvedV = batteryVoltage ?: currentTel.batteryVoltage.takeIf { it > 0f }
+        _telemetry.value = currentTel.copy(
+            rpm = 0,
+            speed = 0,
+            maf = 0f,
+            fuelEconomy = 0f,
+            batteryVoltage = resolvedV ?: currentTel.batteryVoltage,
+            timestampMillis = clockMillis()
+        )
+        _connectionState.value = ObdConnectionState.AdapterStandbyIgnitionOff(
+            device = targetDevice,
+            batteryVoltage = resolvedV,
+            protocolDescription = protocolDescription
+        )
+        val voltSuffix = resolvedV?.let { " (${String.format(Locale.US, "%.1fV", it)})" }.orEmpty()
+        appendLog(
+            step = "وضع السكون (السلف مطفأ)",
+            outcome = "القطعة متصلة$voltSuffix — إيقاف الاستطلاع العالي والفحص الهادئ كل 12 ثانية"
+        )
+        startStandbyProbeLoop(targetDevice, protocolDescription)
+    }
+
+    private fun startStandbyProbeLoop(device: ObdDevice, protocolDescription: String) {
+        standbyProbeJob?.cancel()
+        standbyProbeJob = engineScope.launch {
+            while (isActive && !manualDisconnectRequested) {
+                delay(EcuStandbyTracker.STANDBY_PROBE_INTERVAL_MS)
+                if (manualDisconnectRequested || isConnectCancelled) break
+                if (_connectionState.value !is ObdConnectionState.AdapterStandbyIgnitionOff) break
+
+                val woken = performSingleStandbyProbe(device, protocolDescription)
+                if (woken) break
+            }
+        }
+    }
+
+    private suspend fun performSingleStandbyProbe(
+        device: ObdDevice,
+        protocolDescription: String
+    ): Boolean {
+        val probe = probeAdapterAndEcu()
+        val decision = standbyTracker.evaluateStandbyProbe(
+            transportAlive = !probe.transportLost && activeTransport?.isConnected == true,
+            adapterVoltage = probe.batteryVoltage,
+            ecuPingSucceeded = probe.ecuResponding
+        )
+        when (decision) {
+            StandbyProbeDecision.WAKE_TO_LIVE -> {
+                if (manualDisconnectRequested || isConnectCancelled) return true
+                standbyProbeJob?.cancel()
+                standbyProbeJob = null
+                lastValidObdResponseMs = clockMillis()
+                standbyTracker.reset()
+                _connectionState.value = ObdConnectionState.Connected(
+                    device = device,
+                    protocolDescription = protocolDescription
+                )
+                appendLog(
+                    step = "استيقاظ المحرك",
+                    outcome = "تم رصد استجابة ECU — استئناف القراءات الحية فوراً",
+                    isSuccess = true
+                )
+                startPollingLoop()
+                startWatchdogLoop(device.address)
+                return true
+            }
+            StandbyProbeDecision.STAY_IN_STANDBY -> {
+                val volt = probe.batteryVoltage
+                if (volt != null) {
+                    val cur = _connectionState.value
+                    if (cur is ObdConnectionState.AdapterStandbyIgnitionOff && cur.batteryVoltage != volt) {
+                        _connectionState.value = cur.copy(batteryVoltage = volt)
+                    }
+                    _telemetry.value = _telemetry.value.copy(
+                        batteryVoltage = volt,
+                        timestampMillis = clockMillis()
+                    )
+                }
+                return false
+            }
+            StandbyProbeDecision.TRANSPORT_LOST -> {
+                connectionMutex.withLock {
+                    closeConnectionLocked()
+                    if (!manualDisconnectRequested) {
+                        _connectionState.value = ObdConnectionState.Disconnected
+                    }
+                }
+                return true
             }
         }
     }
@@ -1959,6 +2282,8 @@ class BluetoothObdEngine(
         isConnectCancelled = true
         connectJob?.cancel()
         connectJob = null
+        standbyProbeJob?.cancel()
+        standbyProbeJob = null
         watchdogJob?.cancel()
         watchdogJob = null
         pollingJob?.cancel()
@@ -1983,6 +2308,8 @@ class BluetoothObdEngine(
     }
 
     private fun closeConnectionLocked() {
+        standbyProbeJob?.cancel()
+        standbyProbeJob = null
         watchdogJob?.cancel()
         watchdogJob = null
         pollingJob?.cancel()
@@ -2011,9 +2338,11 @@ class BluetoothObdEngine(
         highSpeedPerformanceMode = false
         sportPollingMode = false
         isCanProtocol = true
+        standbyTracker.reset()
         unsupportedCommandCounts.clear()
         polledOnceCommands.clear()
         pollingScheduler.reset()
+        // Never wipe _knownSupportedSensorIds here so standby / transient drops keep supported history.
         _unsupportedSensorIds.value = emptySet()
     }
 

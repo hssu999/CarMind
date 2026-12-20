@@ -35,7 +35,10 @@ import com.hussain.carmind.domain.dashboard.CopyStyleScope
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.DashboardGlobalSettings
 import com.hussain.carmind.domain.dashboard.DashboardLayoutStyle
+import com.hussain.carmind.domain.dashboard.GlobalBatchStyleRequest
+import com.hussain.carmind.domain.dashboard.StyleCopyFlags
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 import com.hussain.carmind.domain.dashboard.WidgetConfig
 import com.hussain.carmind.domain.dashboard.WidgetDisplayStyle
 import com.hussain.carmind.domain.dashboard.WidgetRuntimeStats
@@ -488,13 +491,17 @@ data class CarMindUiState(
     val activeConditionalAlert: ActiveConditionalAlert? = null,
     val isFloatingHudShowing: Boolean = false,
     val otaUpdateState: OtaUpdateState = OtaUpdateState.Idle,
-    val batch3: Batch3UiState = Batch3UiState()
+    val batch3: Batch3UiState = Batch3UiState(),
+    val canUndoGlobalStyle: Boolean = false
 ) {
     val isMockMode: Boolean
         get() = preferences.engineMode == ObdEngineMode.MOCK
 
     val isConnected: Boolean
         get() = connectionState is ObdConnectionState.Connected
+
+    val isAdapterStandby: Boolean
+        get() = connectionState is ObdConnectionState.AdapterStandbyIgnitionOff
 
     val isConnectingOrInitializing: Boolean
         get() = connectionState is ObdConnectionState.Connecting ||
@@ -737,6 +744,30 @@ sealed interface CarMindAction {
     data object ResetFloatingHudPosition : CarMindAction
 
     data class UpdateAutoLaunchTarget(val target: AutoLaunchTarget) : CarMindAction
+    data class UpdateAutoLaunchOnEngineStart(val enabled: Boolean) : CarMindAction
+
+    // v1.5: Global Apply-All, Format Painter, Page Clone, Custom Presets & 3-Way Theme Sharing
+    data class UpdateAppFontStyle(val style: TitleFontStyle) : CarMindAction
+    data class ApplyGlobalStyleBatch(val request: GlobalBatchStyleRequest) : CarMindAction
+    data object UndoGlobalStyleBatch : CarMindAction
+    data class ApplyWidgetFormatPainter(
+        val sourcePageId: String,
+        val sourceWidget: WidgetConfig,
+        val flags: StyleCopyFlags,
+        val targetPageId: String,
+        val targetWidgetIds: Set<String>,
+        val applyToAllPages: Boolean
+    ) : CarMindAction
+    data class DuplicateDashboardPage(val pageId: String) : CarMindAction
+    data class SavePageAsCustomPreset(val pageId: String, val presetName: String) : CarMindAction
+    data class ApplyCustomDashboardPreset(val presetId: String) : CarMindAction
+    data class RenameCustomDashboardPreset(val presetId: String, val newName: String) : CarMindAction
+    data class DeleteCustomDashboardPreset(val presetId: String) : CarMindAction
+    data class ImportThemeStylePackage(
+        val rawPayload: String,
+        val importPage: Boolean = true,
+        val importThemeAndGlobal: Boolean = true
+    ) : CarMindAction
 
     data class UpdateWarmUpBannerEnabled(val enabled: Boolean) : CarMindAction
     data class UpdateWarmUpTargetTempC(val tempC: Int) : CarMindAction

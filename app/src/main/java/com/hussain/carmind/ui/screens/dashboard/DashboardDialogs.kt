@@ -72,10 +72,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.hussain.carmind.data.dashboard.DashboardTemplateCategory
 import com.hussain.carmind.data.dashboard.DashboardTemplateId
 import com.hussain.carmind.domain.dashboard.CopyStyleScope
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.DashboardGlobalSettings
 import com.hussain.carmind.domain.dashboard.DashboardLayoutStyle
 import com.hussain.carmind.domain.dashboard.DashboardPage
+import com.hussain.carmind.domain.dashboard.GaugeSmoothnessPreset
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
 import com.hussain.carmind.domain.dashboard.WidgetConfig
 import com.hussain.carmind.domain.dashboard.WidgetDisplayStyle
@@ -946,28 +948,46 @@ fun PageManagerDialog(
     onSelectPage: (String) -> Unit,
     onAddPage: () -> Unit,
     onEditPage: (DashboardPage) -> Unit,
-    onDeletePage: (String) -> Unit
+    onDeletePage: (String) -> Unit,
+    onDuplicatePage: (String) -> Unit = {},
+    onSavePageAsPreset: (DashboardPage) -> Unit = {},
+    onOpenThemeShare: (() -> Unit)? = null
 ) {
     RtlDialogShell(
         titleArabic = "إدارة الصفحات",
         subtitleArabic = "عدد الصفحات الحالية: ${config.pages.size}",
         onDismiss = onDismiss,
-        maxWidthDp = 500,
+        maxWidthDp = 520,
         footer = {
-            Button(
-                onClick = onAddPage,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CarColors.Cyan,
-                    contentColor = CarColors.OnAccent
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(imageVector = CarMindIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("إضافة صفحة جديدة", style = Typography.labelLarge)
+                if (onOpenThemeShare != null) {
+                    OutlinedButton(
+                        onClick = onOpenThemeShare,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f))
+                    ) {
+                        Text("مشاركة / QR", color = CarColors.Cyan, maxLines = 1, softWrap = false)
+                    }
+                }
+                Button(
+                    onClick = onAddPage,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CarColors.Cyan,
+                        contentColor = CarColors.OnAccent
+                    )
+                ) {
+                    Icon(imageVector = CarMindIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("إضافة صفحة جديدة", style = Typography.labelLarge)
+                }
             }
         }
     ) {
@@ -1015,6 +1035,20 @@ fun PageManagerDialog(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onDuplicatePage(page.id) }) {
+                                Icon(
+                                    imageVector = CarMindIcons.Copy,
+                                    contentDescription = "استنساخ صفحة الطبلون",
+                                    tint = CarColors.Emerald
+                                )
+                            }
+                            IconButton(onClick = { onSavePageAsPreset(page) }) {
+                                Icon(
+                                    imageVector = CarMindIcons.Layers,
+                                    contentDescription = "حفظ كقالب شخصي",
+                                    tint = CarColors.Amber
+                                )
+                            }
                             IconButton(onClick = { onEditPage(page) }) {
                                 Icon(
                                     imageVector = CarMindIcons.Edit,
@@ -1054,7 +1088,11 @@ fun PageEditDialog(
         twinDialSwapped: Boolean
     ) -> Unit,
     onDelete: (() -> Unit)? = null,
-    onSelectTemplate: ((DashboardTemplateId) -> Unit)? = null
+    onSelectTemplate: ((DashboardTemplateId) -> Unit)? = null,
+    customPresets: List<CustomDashboardPreset> = emptyList(),
+    onSelectCustomPreset: ((String) -> Unit)? = null,
+    onRenameCustomPreset: ((CustomDashboardPreset) -> Unit)? = null,
+    onDeleteCustomPreset: ((String) -> Unit)? = null
 ) {
     val showTemplateChoice = existingPage == null && onSelectTemplate != null
     var useTemplateMode by remember(existingPage?.id) { mutableStateOf(showTemplateChoice) }
@@ -1193,6 +1231,7 @@ fun PageEditDialog(
             }
 
             if (useTemplateMode && onSelectTemplate != null) {
+                var showMyPresets by remember { mutableStateOf(false) }
                 var selectedTplCategory by remember { mutableStateOf(DashboardTemplateCategory.ALL) }
                 val filteredTemplates = remember(selectedTplCategory) {
                     if (selectedTplCategory == DashboardTemplateCategory.ALL) {
@@ -1208,11 +1247,32 @@ fun PageEditDialog(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        FilterChip(
+                            selected = showMyPresets,
+                            onClick = { showMyPresets = true },
+                            label = {
+                                Text(
+                                    text = "قوالبي الخاصة (${customPresets.size})",
+                                    style = Typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = CarColors.SurfaceElevated,
+                                labelColor = CarColors.TextSecondary,
+                                selectedContainerColor = CarColors.AmberContainer,
+                                selectedLabelColor = CarColors.Amber
+                            )
+                        )
                         DashboardTemplateCategory.entries.forEach { cat ->
-                            val isSel = cat == selectedTplCategory
+                            val isSel = !showMyPresets && cat == selectedTplCategory
                             FilterChip(
                                 selected = isSel,
-                                onClick = { selectedTplCategory = cat },
+                                onClick = {
+                                    showMyPresets = false
+                                    selectedTplCategory = cat
+                                },
                                 label = {
                                     Text(
                                         text = cat.titleArabic,
@@ -1231,6 +1291,76 @@ fun PageEditDialog(
                         }
                     }
 
+                    if (showMyPresets) {
+                        if (customPresets.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = CarColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, CarColors.BorderSubtle)
+                            ) {
+                                Text(
+                                    text = "لا توجد قوالب شخصية محفوظة بعد. يمكنك حفظ أي صفحة من قائمة الطبلون عبر «حفظ كقالب شخصي».",
+                                    style = Typography.bodyMedium,
+                                    color = CarColors.TextSecondary,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        } else {
+                            customPresets.forEach { preset ->
+                                Surface(
+                                    onClick = { onSelectCustomPreset?.invoke(preset.id) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CarColors.SurfaceElevated,
+                                    border = BorderStroke(1.dp, CarColors.Amber.copy(alpha = 0.5f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preset.name,
+                                                style = Typography.titleMedium,
+                                                color = CarColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${preset.page.widgets.size} عنصر • ${preset.page.layoutStyle.titleArabic}",
+                                                style = Typography.bodyMedium,
+                                                color = CarColors.TextSecondary
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            onRenameCustomPreset?.let { renameCb ->
+                                                IconButton(onClick = { renameCb(preset) }) {
+                                                    Icon(
+                                                        imageVector = CarMindIcons.Edit,
+                                                        contentDescription = "إعادة تسمية القالب",
+                                                        tint = CarColors.Cyan
+                                                    )
+                                                }
+                                            }
+                                            onDeleteCustomPreset?.let { deleteCb ->
+                                                IconButton(onClick = { deleteCb(preset.id) }) {
+                                                    Icon(
+                                                        imageVector = CarMindIcons.Delete,
+                                                        contentDescription = "حذف القالب",
+                                                        tint = CarColors.Crimson
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     filteredTemplates.forEach { tpl ->
                         val tplAccent = remember(tpl.accentHex) {
                             CarThemePresets.parseColorOrDefault(tpl.accentHex, CarColors.Cyan)
@@ -1319,6 +1449,7 @@ fun PageEditDialog(
                                 }
                             }
                         }
+                    }
                     }
                 }
             } else {
@@ -1523,7 +1654,8 @@ fun GlobalDashboardSettingsDialog(
     appThemeHex: String = CarThemePresets.DEFAULT_ACCENT_HEX,
     onSelectAppThemeHex: ((String) -> Unit)? = null,
     surfaceTexture: SurfaceTexture = settings.surfaceTexture,
-    onSelectSurfaceTexture: (SurfaceTexture) -> Unit = {}
+    onSelectSurfaceTexture: (SurfaceTexture) -> Unit = {},
+    onOpenGlobalStyleApply: (() -> Unit)? = null
 ) {
     var draft by remember(settings) { mutableStateOf(settings) }
     var draftTexture by remember(surfaceTexture) { mutableStateOf(surfaceTexture) }
@@ -1790,17 +1922,141 @@ fun GlobalDashboardSettingsDialog(
                     }
                 }
 
-                SliderWithValueRow(
-                    label = "تباعد الشبكة",
-                    valueText = "${draft.gridSpacingDp} dp",
-                    value = draft.gridSpacingDp.toFloat(),
-                    valueRange = 4f..24f,
-                    onValueChange = { v ->
-                        val updated = draft.copy(gridSpacingDp = v.roundToInt().coerceIn(4, 24))
+                if (onOpenGlobalStyleApply != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenGlobalStyleApply()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CarColors.CyanContainer,
+                            contentColor = CarColors.Cyan
+                        ),
+                        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f))
+                    ) {
+                        Icon(CarMindIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("التنسيق الشامل (تطبيق على الجميع)", style = Typography.titleMedium)
+                    }
+                    HorizontalDivider(color = CarColors.BorderSubtle)
+                }
+
+                // 4.1 Smooth Telemetry Interpolation preset picker
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "نعومة حركة العدادات",
+                        style = Typography.titleMedium,
+                        color = CarColors.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GaugeSmoothnessPreset.entries.forEach { preset ->
+                            val selected = draft.gaugeSmoothness == preset
+                            Surface(
+                                onClick = {
+                                    val updated = draft.copy(gaugeSmoothness = preset)
+                                    draft = updated
+                                    onUpdateSettings(updated)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CarColors.CyanContainer else CarColors.SurfaceElevated,
+                                border = BorderStroke(
+                                    if (selected) 1.4.dp else 1.dp,
+                                    if (selected) CarColors.Cyan else CarColors.BorderSubtle
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = preset.titleArabic,
+                                        style = Typography.labelLarge,
+                                        color = if (selected) CarColors.Cyan else CarColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingSwitchRow(
+                    title = "تلوين ديناميكي متدرج للجميع",
+                    subtitle = "تدرج لوني سلس (lerp) حسب مدى الحساس بدلاً من القفز المفاجئ بين الألوان",
+                    checked = draft.globalDynamicColorMorphing,
+                    onCheckedChange = {
+                        val updated = draft.copy(globalDynamicColorMorphing = it)
                         draft = updated
                         onUpdateSettings(updated)
                     }
                 )
+
+                HorizontalDivider(color = CarColors.BorderSubtle)
+
+                // 4.3 Grid Spacing & Safe Screen Margins
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CarColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, CarColors.BorderSubtle)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "تباعد البطاقات وهوامش الشاشة",
+                            style = Typography.titleMedium,
+                            color = CarColors.TextPrimary
+                        )
+                        SliderWithValueRow(
+                            label = "تباعد البطاقات",
+                            valueText = "${draft.gridSpacingDp.coerceIn(2, 16)} dp",
+                            value = draft.gridSpacingDp.coerceIn(2, 16).toFloat(),
+                            valueRange = 2f..16f,
+                            onValueChange = { v ->
+                                val updated = draft.copy(gridSpacingDp = v.roundToInt().coerceIn(2, 16))
+                                draft = updated
+                                onUpdateSettings(updated)
+                            }
+                        )
+                        SliderWithValueRow(
+                            label = "الهامش الأفقي الآمن",
+                            valueText = "${draft.safeMarginHorizontalDp.coerceIn(0, 24)} dp",
+                            value = draft.safeMarginHorizontalDp.coerceIn(0, 24).toFloat(),
+                            valueRange = 0f..24f,
+                            onValueChange = { v ->
+                                val updated = draft.copy(safeMarginHorizontalDp = v.roundToInt().coerceIn(0, 24))
+                                draft = updated
+                                onUpdateSettings(updated)
+                            }
+                        )
+                        SliderWithValueRow(
+                            label = "الهامش العمودي الآمن",
+                            valueText = "${draft.safeMarginVerticalDp.coerceIn(0, 24)} dp",
+                            value = draft.safeMarginVerticalDp.coerceIn(0, 24).toFloat(),
+                            valueRange = 0f..24f,
+                            onValueChange = { v ->
+                                val updated = draft.copy(safeMarginVerticalDp = v.roundToInt().coerceIn(0, 24))
+                                draft = updated
+                                onUpdateSettings(updated)
+                            }
+                        )
+                    }
+                }
 
                 HorizontalDivider(color = CarColors.BorderSubtle)
 

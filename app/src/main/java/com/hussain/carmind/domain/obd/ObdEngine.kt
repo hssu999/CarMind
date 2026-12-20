@@ -17,8 +17,16 @@ interface ObdEngine {
     val isDiscovering: StateFlow<Boolean>
     val unsupportedSensorIds: StateFlow<Set<String>>
         get() = EMPTY_UNSUPPORTED_SENSORS_FLOW
+    val knownSupportedSensorIds: StateFlow<Set<String>>
+        get() = EMPTY_KNOWN_SUPPORTED_FLOW
     val connectionLogs: StateFlow<List<ConnectionLogEntry>>
         get() = EMPTY_CONNECTION_LOGS_FLOW
+
+    /**
+     * Seeds persisted known-supported sensor IDs for the active vehicle profile so ignition-off
+     * standby or transient ECU silence never falsely marks working gauges as unsupported.
+     */
+    fun setKnownSupportedSensorIds(sensorIds: Set<String>) {}
 
     /**
      * Selects preferred Bluetooth transport mode (`AUTO`, `CLASSIC_SPP`, or `BLE_GATT`).
@@ -148,6 +156,9 @@ interface ObdEngine {
 }
 
 private val EMPTY_UNSUPPORTED_SENSORS_FLOW: StateFlow<Set<String>> =
+    MutableStateFlow<Set<String>>(emptySet()).asStateFlow()
+
+private val EMPTY_KNOWN_SUPPORTED_FLOW: StateFlow<Set<String>> =
     MutableStateFlow<Set<String>>(emptySet()).asStateFlow()
 
 private val EMPTY_CONNECTION_LOGS_FLOW: StateFlow<List<ConnectionLogEntry>> =

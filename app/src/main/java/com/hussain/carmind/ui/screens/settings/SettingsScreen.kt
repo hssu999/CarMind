@@ -11,6 +11,9 @@ import com.hussain.carmind.domain.dashboard.SurfaceTexture
 import com.hussain.carmind.ui.common.ConditionalAlertRulesPanel
 import com.hussain.carmind.ui.common.FloatingHudSettingsDialog
 import com.hussain.carmind.ui.common.OverlayPermissionExplanationDialog
+import com.hussain.carmind.data.dashboard.ThemeStylePackage
+import com.hussain.carmind.ui.screens.dashboard.GlobalStyleApplyDialog
+import com.hussain.carmind.ui.screens.dashboard.ThemeStyleShareDialog
 import com.hussain.carmind.ui.common.ThemeStudioDialog
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,6 +148,8 @@ fun SettingsScreen(
     var pendingDangerOnlyEnableAfterPerm by rememberSaveable { mutableStateOf(false) }
     var showWifiTransferDialog by rememberSaveable { mutableStateOf(false) }
     var showThemeStudioDialog by rememberSaveable { mutableStateOf(false) }
+    var showGlobalStyleApplyDialog by rememberSaveable { mutableStateOf(false) }
+    var showThemeShareDialog by rememberSaveable { mutableStateOf(false) }
     var pendingInstallApkPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
@@ -382,6 +387,8 @@ fun SettingsScreen(
                                     isSportModeActive = uiState.sportMode.isActive,
                                     isWideScreen = isWideScreen,
                                     onOpenThemeStudio = { showThemeStudioDialog = true },
+                                    onOpenGlobalStyleApply = { showGlobalStyleApplyDialog = true },
+                                    onOpenThemeShare = { showThemeShareDialog = true },
                                     onAction = onAction
                                 )
                                 BackupAndTransferSection(
@@ -464,6 +471,8 @@ fun SettingsScreen(
                             isSportModeActive = uiState.sportMode.isActive,
                             isWideScreen = isWideScreen,
                             onOpenThemeStudio = { showThemeStudioDialog = true },
+                            onOpenGlobalStyleApply = { showGlobalStyleApplyDialog = true },
+                            onOpenThemeShare = { showThemeShareDialog = true },
                             onAction = onAction
                         )
                     }
@@ -539,6 +548,44 @@ fun SettingsScreen(
             isWideScreen = isWideForDialog,
             onAction = onAction,
             onDismiss = { showThemeStudioDialog = false }
+        )
+    }
+
+    if (showGlobalStyleApplyDialog) {
+        GlobalStyleApplyDialog(
+            currentAppFontStyle = prefs.appFontStyle,
+            canUndo = uiState.canUndoGlobalStyle,
+            onDismiss = { showGlobalStyleApplyDialog = false },
+            onApply = { req -> onAction(CarMindAction.ApplyGlobalStyleBatch(req)) },
+            onUndo = { onAction(CarMindAction.UndoGlobalStyleBatch) }
+        )
+    }
+
+    if (showThemeShareDialog) {
+        val activePage = uiState.dashboardConfig.pages.firstOrNull {
+            it.id == uiState.dashboardConfig.activePageId
+        }
+        val gs = uiState.dashboardConfig.globalSettings
+        val themeOnlyPkg = ThemeStylePackage(
+            packageName = activePage?.title ?: "ثيم CarMind",
+            selectedThemeId = prefs.selectedThemeId,
+            customThemeConfig = prefs.customThemeConfig,
+            appFontStyle = prefs.appFontStyle,
+            surfaceTexture = prefs.surfaceTexture,
+            gaugeSmoothness = gs.gaugeSmoothness,
+            gridSpacingDp = gs.gridSpacingDp,
+            safeMarginHorizontalDp = gs.safeMarginHorizontalDp,
+            safeMarginVerticalDp = gs.safeMarginVerticalDp,
+            page = null
+        )
+        ThemeStyleShareDialog(
+            themeAndGlobalPackage = themeOnlyPkg,
+            fullPageAndThemePackage = themeOnlyPkg.copy(page = activePage),
+            onDismiss = { showThemeShareDialog = false },
+            onImportPayload = { raw, importPage, importTheme ->
+                onAction(CarMindAction.ImportThemeStylePackage(raw, importPage, importTheme))
+            },
+            onShowNotice = { msg -> onAction(CarMindAction.ShowNotice(msg)) }
         )
     }
 }
@@ -1033,27 +1080,73 @@ private fun AutoStartTripsAndVoiceAlertSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("تجربة النطق العربي لتحذير الخطر", style = Typography.labelLarge, maxLines = 1, softWrap = false)
             }
+        }
 
-            HorizontalDivider(color = CarColors.BorderSubtle)
+        HorizontalDivider(color = CarColors.BorderSubtle)
 
-            // Auto-Launch destination on automatic OBD connect
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "عند اتصال OBD تلقائياً افتح:",
-                    style = Typography.labelLarge,
-                    color = CarColors.TextPrimary
+        // Auto-Launch opt-in (OFF by default — never steals focus unless user enables it)
+            Surface(
+                onClick = { onAction(CarMindAction.UpdateAutoLaunchOnEngineStart(!prefs.autoLaunchOnEngineStart)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = if (prefs.autoLaunchOnEngineStart) CarColors.CyanContainer.copy(alpha = 0.45f) else CarColors.Background,
+                border = BorderStroke(
+                    1.dp,
+                    if (prefs.autoLaunchOnEngineStart) CarColors.Cyan.copy(alpha = 0.55f) else CarColors.BorderSubtle
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    AutoLaunchTarget.entries.forEach { target ->
-                        SettingsChoiceChip(
-                            label = target.titleArabic,
-                            selected = prefs.autoLaunchTarget == target,
-                            onClick = { onAction(CarMindAction.UpdateAutoLaunchTarget(target)) }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "فتح التطبيق تلقائياً عند تشغيل المحرك",
+                            style = Typography.titleMedium,
+                            color = CarColors.TextPrimary
                         )
+                        Text(
+                            text = "مغلق افتراضياً لمنع سرقة الشاشة. عند التفعيل يفتح مرة واحدة فقط عند دخول المحرك للحالة النشطة.",
+                            style = Typography.bodyMedium,
+                            color = CarColors.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = prefs.autoLaunchOnEngineStart,
+                        onCheckedChange = { onAction(CarMindAction.UpdateAutoLaunchOnEngineStart(it)) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CarColors.OnAccent,
+                            checkedTrackColor = CarColors.Cyan
+                        )
+                    )
+                }
+            }
+
+            if (prefs.autoLaunchOnEngineStart) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "الوجهة عند تشغيل المحرك:",
+                        style = Typography.labelLarge,
+                        color = CarColors.TextPrimary
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AutoLaunchTarget.entries.forEach { target ->
+                            SettingsChoiceChip(
+                                label = target.titleArabic,
+                                selected = prefs.autoLaunchTarget == target,
+                                onClick = { onAction(CarMindAction.UpdateAutoLaunchTarget(target)) }
+                            )
+                        }
                     }
                 }
             }
@@ -1204,7 +1297,6 @@ private fun AutoStartTripsAndVoiceAlertSection(
                     )
                 }
             }
-        }
     }
 }
 
@@ -2583,6 +2675,8 @@ private fun ThemeAppearanceSection(
     isSportModeActive: Boolean,
     isWideScreen: Boolean,
     onOpenThemeStudio: () -> Unit,
+    onOpenGlobalStyleApply: () -> Unit = {},
+    onOpenThemeShare: () -> Unit = {},
     onAction: (CarMindAction) -> Unit
 ) {
     val activePalette = remember(prefs, isSportModeActive) {
@@ -2646,6 +2740,48 @@ private fun ThemeAppearanceSection(
                         style = Typography.bodyMedium,
                         color = CarColors.Amber
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenGlobalStyleApply,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f))
+                    ) {
+                        Icon(CarMindIcons.Tune, contentDescription = null, tint = CarColors.Cyan, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "التنسيق الشامل",
+                            style = Typography.labelLarge,
+                            color = CarColors.Cyan,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenThemeShare,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CarColors.Border)
+                    ) {
+                        Icon(CarMindIcons.Copy, contentDescription = null, tint = CarColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "مشاركة الثيم / QR",
+                            style = Typography.labelLarge,
+                            color = CarColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
                 Row(

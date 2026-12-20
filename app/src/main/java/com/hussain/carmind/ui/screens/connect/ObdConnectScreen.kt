@@ -393,10 +393,11 @@ private fun ConnectionStatusCard(
     val statusColor = when (state) {
         is ObdConnectionState.Connected ->
             if (uiState.isMockMode) CarColors.Cyan else CarColors.Emerald
+        is ObdConnectionState.AdapterStandbyIgnitionOff,
         is ObdConnectionState.Connecting,
         is ObdConnectionState.Initializing -> CarColors.Amber
         is ObdConnectionState.Error -> CarColors.Crimson
-        ObdConnectionState.Disconnected -> CarColors.TextMuted
+        ObdConnectionState.Disconnected -> CarColors.Crimson.copy(alpha = 0.78f)
     }
 
     Surface(
@@ -441,6 +442,41 @@ private fun ConnectionStatusCard(
                         color = CarColors.Amber,
                         strokeWidth = 3.dp
                     )
+                }
+            }
+
+            if (state is ObdConnectionState.AdapterStandbyIgnitionOff) {
+                Surface(
+                    color = CarColors.AmberContainer.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CarColors.Amber.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "وضع السكون الهادئ نشط — البلوتوث متصل بقطعة الفحص بينما السلف/المحرك مطفأ.",
+                            style = Typography.bodyMedium,
+                            color = CarColors.TextPrimary
+                        )
+                        Text(
+                            text = "لن يقوم التطبيق بفصل أو إعادة الاتصال بشكل متكرر؛ سيتحول تلقائياً إلى قراءة حية فور تشغيل السلف.",
+                            style = Typography.labelSmall,
+                            color = CarColors.TextSecondary
+                        )
+                        OutlinedButton(
+                            onClick = onDisconnect,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CarColors.Crimson.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.Crimson)
+                        ) {
+                            Text("قطع الاتصال يدوياً", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
 
@@ -1085,15 +1121,19 @@ private fun DeviceConnectionCard(
     onDisconnect: () -> Unit
 ) {
     val connectedDevice = (uiState.connectionState as? ObdConnectionState.Connected)?.device
+        ?: (uiState.connectionState as? ObdConnectionState.AdapterStandbyIgnitionOff)?.device
     val isThisConnected = connectedDevice?.address.equals(device.address, ignoreCase = true)
+    val isThisStandby = (uiState.connectionState as? ObdConnectionState.AdapterStandbyIgnitionOff)
+        ?.device?.address.equals(device.address, ignoreCase = true)
     val isThisConnecting = (uiState.connectionState as? ObdConnectionState.Connecting)
         ?.deviceAddress.equals(device.address, ignoreCase = true)
     val isLastRemembered = uiState.preferences.lastDeviceAddress.equals(device.address, ignoreCase = true)
 
     val borderColor = when {
-        isThisConnected -> CarColors.Emerald.copy(alpha = 0.8f)
-        device.isLikelyObdAdapter -> CarColors.Cyan.copy(alpha = 0.45f)
-        else -> CarColors.Border
+        isThisStandby -> CarColors.Amber.copy(alpha = 0.72f)
+        isThisConnected -> CarColors.Emerald.copy(alpha = 0.72f)
+        device.isLikelyObdAdapter -> CarColors.Cyan.copy(alpha = 0.35f)
+        else -> CarColors.BorderSubtle
     }
 
     val (typeBadgeLabel, typeBadgeColor, typeBadgeContainer) = when (device.deviceType) {

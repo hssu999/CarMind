@@ -621,10 +621,11 @@ private fun HomeTopControlCard(
     val connectionColor = when (uiState.connectionState) {
         is ObdConnectionState.Connected ->
             if (uiState.isMockMode) CarColors.Cyan else CarColors.Emerald
+        is ObdConnectionState.AdapterStandbyIgnitionOff,
         is ObdConnectionState.Connecting,
         is ObdConnectionState.Initializing -> CarColors.Amber
         is ObdConnectionState.Error -> CarColors.Crimson
-        ObdConnectionState.Disconnected -> CarColors.TextSecondary
+        ObdConnectionState.Disconnected -> CarColors.Crimson.copy(alpha = 0.78f)
     }
     val showDtcAlert = faultCount > 0 && !uiState.dtcState.isAlertBannerDismissed
     val detectedVin = uiState.detectedNewVinPrompt

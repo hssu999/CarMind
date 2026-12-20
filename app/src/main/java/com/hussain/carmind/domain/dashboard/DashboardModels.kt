@@ -188,6 +188,86 @@ data class GaugeZone(
     val colorHex: String
 )
 
+/**
+ * Smoothness physics presets for live gauge needle, arc, and bar interpolation (v1.5).
+ */
+enum class GaugeSmoothnessPreset(
+    val titleArabic: String,
+    val subtitleArabic: String,
+    val stiffness: Float,
+    val dampingRatio: Float,
+    val tweenDurationMs: Int
+) {
+    FAST("سريع", "استجابة فورية للسباق", 520f, 0.88f, 90),
+    BALANCED("متوازن", "انسيابية طبلون الوكالة", 240f, 0.84f, 200),
+    ULTRA_SMOOTH("ناعم جداً", "حركة مخملية بدون اهتزاز", 110f, 0.90f, 340)
+}
+
+/**
+ * Granular checkboxes for the Widget Format Painter (`"نسخ تنسيق العداد"`).
+ */
+data class StyleCopyFlags(
+    val colors: Boolean = true,
+    val fonts: Boolean = true,
+    val sizesAndThickness: Boolean = true,
+    val scaleAndStats: Boolean = true,
+    val includeDisplayStyle: Boolean = false
+) {
+    val copyAll: Boolean
+        get() = colors && fonts && sizesAndThickness && scaleAndStats
+}
+
+/**
+ * User-saved dashboard page preset stored under `"قوالبي الخاصة"`.
+ */
+data class CustomDashboardPreset(
+    val id: String,
+    val name: String,
+    val savedAtMs: Long = System.currentTimeMillis(),
+    val page: DashboardPage
+)
+
+/**
+ * Scope selector for `"التنسيق الشامل (تطبيق على الجميع)"`.
+ */
+enum class GlobalStyleScope(val titleArabic: String, val subtitleArabic: String) {
+    CURRENT_PAGE("الصفحة الحالية فقط", "تطبيق على جميع عدادات هذه الصفحة"),
+    ALL_DASHBOARD_PAGES("كل صفحات الطبلون", "تطبيق على كل صفحات لوحة القيادة"),
+    ENTIRE_APP_AND_GAUGES("كامل التطبيق والعدادات", "يشمل خطوط كامل التطبيق + كل العدادات")
+}
+
+/**
+ * Batch style request applied by `"التنسيق الشامل"`.
+ */
+data class GlobalBatchStyleRequest(
+    val scope: GlobalStyleScope = GlobalStyleScope.ALL_DASHBOARD_PAGES,
+    val applyArabicFont: Boolean = false,
+    val arabicFontStyle: TitleFontStyle = TitleFontStyle.CAIRO,
+    val applyNumberFont: Boolean = false,
+    val numberFontStyle: NumberFontStyle = NumberFontStyle.BOLD_MODERN,
+    val applyMultipliers: Boolean = false,
+    val tickLabelSizeMultiplier: Float = 1.0f,
+    val thicknessMultiplier: Float = 1.0f,
+    val valueSizeMultiplier: Float = 1.0f,
+    val labelAndStatSizeMultiplier: Float = 1.0f,
+    val applyCardAndStats: Boolean = false,
+    val cornerRadiusDp: Int = 18,
+    val borderOpacity: Float = 0.72f,
+    val showMin: Boolean = false,
+    val showAvg: Boolean = false,
+    val showMax: Boolean = false,
+    val useRpmX1000Scale: Boolean = true
+)
+
+/**
+ * 1-tap Undo snapshot captured before any global batch style or import operation.
+ */
+data class GlobalStyleUndoSnapshot(
+    val dashboardConfig: DashboardConfig,
+    val appFontStyle: TitleFontStyle,
+    val capturedAtMs: Long = System.currentTimeMillis()
+)
+
 data class WidgetStyle(
     val displayStyle: WidgetDisplayStyle = WidgetDisplayStyle.CLASSIC_DIAL,
     val orientation: WidgetOrientation = WidgetOrientation.VERTICAL,
@@ -247,7 +327,10 @@ data class WidgetStyle(
     val gaugeThicknessScale: Float = 1.0f,
     val gaugeVisualScale: Float = 1.0f,
     val statsFontSizeSp: Float = 13.5f,
-    val cardHeightScale: Float = 1.0f
+    val cardHeightScale: Float = 1.0f,
+    // v1.5 Visual & Matte/Glass Upgrades
+    val dynamicColorMorphing: Boolean = false,
+    val borderOpacity: Float = 0.72f
 )
 
 data class WidgetAlertConfig(
@@ -298,7 +381,12 @@ data class DashboardGlobalSettings(
     val gridSpacingDp: Int = 10,
     val autoSwitchPageOnAlert: Boolean = false,
     val autoFitScreenHeight: Boolean = false,
-    val surfaceTexture: SurfaceTexture = SurfaceTexture.CLEAN_MATTE
+    val surfaceTexture: SurfaceTexture = SurfaceTexture.CLEAN_MATTE,
+    // v1.5 Visual & Layout Controls
+    val gaugeSmoothness: GaugeSmoothnessPreset = GaugeSmoothnessPreset.BALANCED,
+    val globalDynamicColorMorphing: Boolean = false,
+    val safeMarginHorizontalDp: Int = 8,
+    val safeMarginVerticalDp: Int = 6
 )
 
 enum class CopyStyleScope(val titleArabic: String, val descriptionArabic: String) {

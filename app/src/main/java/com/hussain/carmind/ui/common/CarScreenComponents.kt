@@ -56,7 +56,7 @@ fun SubScreenTopBar(
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = CarColors.SurfaceElevated,
-                border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.45f))
+                border = BorderStroke(1.dp, CarColors.BorderSubtle)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

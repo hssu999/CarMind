@@ -1,13 +1,20 @@
 package com.hussain.carmind.ui.screens.dashboard
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.hussain.carmind.domain.dashboard.GaugeSmoothnessPreset
 import com.hussain.carmind.domain.dashboard.GaugeZone
 import com.hussain.carmind.domain.dashboard.NeedleThemeMode
 import com.hussain.carmind.domain.dashboard.NumberFontStyle
@@ -77,6 +84,120 @@ fun Color.toHexRgbString(): String {
     val argb = this.toArgb()
     val rgb = argb and 0x00FFFFFF
     return String.format(Locale.US, "#%06X", rgb)
+}
+
+@Composable
+fun rememberGaugeAnimationSpec(
+    smoothness: GaugeSmoothnessPreset,
+    liteMode: Boolean
+): AnimationSpec<Float> = remember(smoothness, liteMode) {
+    if (liteMode) {
+        tween(durationMillis = smoothness.tweenDurationMs, easing = FastOutSlowInEasing)
+    } else {
+        spring(dampingRatio = smoothness.dampingRatio, stiffness = smoothness.stiffness)
+    }
+}
+
+/**
+ * Pure continuous color morphing engine (`lerp`) interpolating smoothly across sensor ranges
+ * (e.g. Cold Blue -> Optimal Cyan/Green -> Warm Amber -> Danger Red) instead of harsh jumps.
+ */
+object DynamicColorMorpher {
+    val ColdBlue = Color(0xFF38BDF8)
+    val OptimalGreen = Color(0xFF10B981)
+    val WarmAmber = Color(0xFFF59E0B)
+    val DangerRed = Color(0xFFFF3B5C)
+
+    fun resolveMorphedColor(
+        sensorId: String,
+        value: Float,
+        minValue: Float,
+        maxValue: Float,
+        zones: List<GaugeZone>,
+        fallbackAccent: Color
+    ): Color {
+        if (!value.isFinite()) return fallbackAccent
+
+        // Prefer smooth interpolation between user/sensor-defined gauge zones if >= 2 zones exist.
+        if (zones.size >= 2) {
+            val sortedStops = zones
+                .filter { it.startValue.isFinite() && it.endValue.isFinite() }
+                .sortedBy { it.startValue }
+                .map { z ->
+                    val mid = (z.startValue + z.endValue) * 0.5f
+                    mid to parseHexColorOrDefault(z.colorHex, fallbackAccent)
+                }
+            if (sortedStops.size >= 2) {
+                return interpolateStops(value, sortedStops)
+            }
+        }
+
+        val normalizedId = sensorId.lowercase(Locale.US)
+        return when {
+            normalizedId == SensorCatalog.ID_COOLANT ||
+                normalizedId == SensorCatalog.ID_INTAKE_AIR_TEMP ||
+                normalizedId.contains("tft") ||
+                normalizedId.contains("trans") -> {
+                interpolateStops(
+                    value,
+                    listOf(
+                        40f to ColdBlue,
+                        78f to Color(0xFF06B6D4),
+                        92f to OptimalGreen,
+                        102f to WarmAmber,
+                        112f to DangerRed
+                    )
+                )
+            }
+
+            normalizedId == SensorCatalog.ID_BATTERY ||
+                normalizedId == SensorCatalog.ID_CONTROL_MODULE_VOLTAGE -> {
+                interpolateStops(
+                    value,
+                    listOf(
+                        11.6f to DangerRed,
+                        12.2f to WarmAmber,
+                        13.6f to OptimalGreen,
+                        14.6f to OptimalGreen,
+                        15.2f to WarmAmber
+                    )
+                )
+            }
+
+            else -> {
+                val safeRange = (maxValue - minValue).takeIf { it.isFinite() && it > 0.0001f } ?: 100f
+                val frac = ((value - minValue) / safeRange).coerceIn(0f, 1f)
+                interpolateStops(
+                    frac,
+                    listOf(
+                        0.0f to fallbackAccent,
+                        0.55f to OptimalGreen,
+                        0.80f to WarmAmber,
+                        0.95f to DangerRed
+                    )
+                )
+            }
+        }
+    }
+
+    fun interpolateStops(value: Float, stops: List<Pair<Float, Color>>): Color {
+        if (stops.isEmpty()) return ColdBlue
+        if (stops.size == 1) return stops.first().second
+        val sorted = stops.sortedBy { it.first }
+        if (value <= sorted.first().first) return sorted.first().second
+        if (value >= sorted.last().first) return sorted.last().second
+
+        for (i in 0 until sorted.lastIndex) {
+            val (v0, c0) = sorted[i]
+            val (v1, c1) = sorted[i + 1]
+            if (value >= v0 && value <= v1) {
+                val span = v1 - v0
+                val t = if (span <= 0.0001f) 0f else ((value - v0) / span).coerceIn(0f, 1f)
+                return lerp(c0, c1, t)
+            }
+        }
+        return sorted.last().second
+    }
 }
 
 fun resolveZoneColor(
@@ -219,7 +340,9 @@ fun resolveFullWidgetColors(
     isConnected: Boolean,
     isSupported: Boolean,
     palette: CarMindColorPalette,
-    vehicleSpeedKmh: Int? = null
+    vehicleSpeedKmh: Int? = null,
+    isStandby: Boolean = false,
+    globalDynamicMorphing: Boolean = false
 ): ResolvedWidgetRenderColors {
     val style = widget.style
     val customNorm = normalizeHexInputOrNull(style.customCardColorHex.orEmpty())
@@ -298,10 +421,10 @@ fun resolveFullWidgetColors(
     }
 
     val isStatusPill = style.displayStyle == WidgetDisplayStyle.STATUS_PILL
-    val shouldAlertFill = !suppressFuelEcoAlert && isConnected && isSupported && style.fullCardAlertFill &&
+    val shouldAlertFill = !isStandby && !suppressFuelEcoAlert && isConnected && isSupported && style.fullCardAlertFill &&
         (semanticSeverity == TelemetrySeverity.DANGER || semanticSeverity == TelemetrySeverity.WARNING)
 
-    if (shouldAlertFill || (isStatusPill && isConnected && isSupported)) {
+    if (shouldAlertFill || (isStatusPill && isConnected && isSupported && !isStandby)) {
         val fillStart = when (semanticSeverity) {
             TelemetrySeverity.DANGER -> Color(0xFFDC2626)
             TelemetrySeverity.WARNING -> Color(0xFFFBBF24)
@@ -347,14 +470,34 @@ fun resolveFullWidgetColors(
         )
     }
 
+    val useMorphing = !isStandby &&
+        (style.dynamicColorMorphing || globalDynamicMorphing) &&
+        !suppressFuelEcoAlert &&
+        isConnected && isSupported && calibratedValue != null
+
+    val morphedColor = if (useMorphing && calibratedValue != null) {
+        DynamicColorMorpher.resolveMorphedColor(
+            sensorId = widget.sensorId,
+            value = calibratedValue,
+            minValue = style.minValue,
+            maxValue = style.maxValue,
+            zones = if (style.zonesEnabled) style.zones else emptyList(),
+            fallbackAccent = baseAccent
+        )
+    } else {
+        null
+    }
+
     val activeSweepColor = when {
+        isStandby -> palette.warningColor.copy(alpha = 0.72f)
         !isConnected || !isSupported -> baseSecondary
+        morphedColor != null -> morphedColor
         zoneColor != null -> zoneColor
         else -> baseAccent
     }
     val pointerColor = when (style.needleThemeMode) {
         NeedleThemeMode.RACING_RED -> Color(0xFFFF2E4C)
-        NeedleThemeMode.THEME_ACCENT -> baseAccent
+        NeedleThemeMode.THEME_ACCENT -> morphedColor ?: baseAccent
         NeedleThemeMode.ARC_ONLY_NO_NEEDLE -> Color.Transparent
     }
     return ResolvedWidgetRenderColors(

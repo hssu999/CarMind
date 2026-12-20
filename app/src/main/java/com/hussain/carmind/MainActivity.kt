@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
             val btStandbyKeepAlive = uiState.preferences.engineMode == ObdEngineMode.BLUETOOTH &&
                 (uiState.preferences.autoStartOnBoot || uiState.preferences.autoReconnect)
             val shouldKeepServiceAlive = uiState.isConnected ||
+                uiState.isAdapterStandby ||
                 uiState.tripsState.liveTripState.phase != TripRecorderPhase.IDLE ||
                 uiState.preferences.floatingHudEnabled ||
                 uiState.preferences.floatingHudAutoOnDangerOnly ||
@@ -140,7 +141,8 @@ class MainActivity : ComponentActivity() {
                 palette = activePalette,
                 displayScale = uiState.preferences.carDisplayScale.scaleFactor,
                 liteGraphicsMode = uiState.preferences.liteGraphicsMode,
-                surfaceTexture = uiState.preferences.surfaceTexture
+                surfaceTexture = uiState.preferences.surfaceTexture,
+                appFontStyle = uiState.preferences.appFontStyle
             ) {
                 CarMindApp(viewModel = viewModel)
             }

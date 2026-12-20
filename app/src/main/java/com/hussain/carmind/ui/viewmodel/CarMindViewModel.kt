@@ -20,6 +20,7 @@ import com.hussain.carmind.data.audio.CriticalVoiceAlertManager
 import com.hussain.carmind.data.dashboard.DashboardDefaults
 import com.hussain.carmind.data.dashboard.DashboardTemplateId
 import com.hussain.carmind.data.dashboard.DashboardTemplates
+import com.hussain.carmind.data.dashboard.ThemeStyleShareCodec
 import com.hussain.carmind.data.diagnostics.GuidedDiagnosticEngine
 import com.hussain.carmind.data.diagnostics.GuidedDiagnosticRepository
 import com.hussain.carmind.data.fuel.FuelFillupRepository
@@ -63,12 +64,19 @@ import com.hussain.carmind.domain.ai.GeminiModelOption
 import java.io.File
 import com.hussain.carmind.domain.dashboard.AlertToneType
 import com.hussain.carmind.domain.dashboard.CopyStyleScope
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.DashboardGlobalSettings
 import com.hussain.carmind.domain.dashboard.DashboardLayoutStyle
 import com.hussain.carmind.domain.dashboard.DashboardPage
+import com.hussain.carmind.domain.dashboard.DashboardStyleCopier
 import com.hussain.carmind.domain.dashboard.GaugePointerStyle
+import com.hussain.carmind.domain.dashboard.GlobalBatchStyleRequest
+import com.hussain.carmind.domain.dashboard.GlobalStyleBatchApplier
+import com.hussain.carmind.domain.dashboard.GlobalStyleUndoSnapshot
+import com.hussain.carmind.domain.dashboard.StyleCopyFlags
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 import com.hussain.carmind.domain.dashboard.WidgetConfig
 import com.hussain.carmind.domain.dashboard.WidgetDisplayStyle
 import com.hussain.carmind.domain.dashboard.WidgetOrientation
@@ -349,6 +357,11 @@ class CarMindViewModel(
     private val activeUnsupportedSensorIds: Flow<Set<String>> = activeEngineFlow
         .flatMapLatest { it.unsupportedSensorIds }
 
+    private val activeKnownSupportedSensorIds: Flow<Set<String>> = activeEngineFlow
+        .flatMapLatest { it.knownSupportedSensorIds }
+
+    private val globalStyleUndoSnapshot = MutableStateFlow<GlobalStyleUndoSnapshot?>(null)
+
     private val activeConnectionLogs: Flow<List<ConnectionLogEntry>> = activeEngineFlow
         .flatMapLatest { it.connectionLogs }
 
@@ -372,7 +385,8 @@ class CarMindViewModel(
         val uiNotice: String?,
         val permissionMissing: Boolean,
         val isFullscreenMode: Boolean,
-        val isAlertsMuted: Boolean
+        val isAlertsMuted: Boolean,
+        val canUndoGlobalStyle: Boolean
     )
 
     private val uiTelemetryFlow: Flow<VehicleTelemetry> = batchSlowSensorsForUi(activeTelemetry)
@@ -403,8 +417,14 @@ class CarMindViewModel(
         combine(monitorQuery, monitorCategory, monitorSortSupportedFirst, detectedNewVinPrompt) { query, cat, sortSupp, vinPrompt ->
             listOf(query, cat, sortSupp, vinPrompt)
         },
-        combine(uiNoticeMessage, permissionMissing, isFullscreenMode, isAlertsMuted) { notice, perm, fs, muted ->
-            listOf(notice, perm, fs, muted)
+        combine(
+            uiNoticeMessage,
+            permissionMissing,
+            isFullscreenMode,
+            isAlertsMuted,
+            globalStyleUndoSnapshot.map { it != null }
+        ) { notice, perm, fs, muted, canUndo ->
+            listOf(notice, perm, fs, muted, canUndo)
         }
     ) { (dest, tfTab, diagTab), monAndVin, flags ->
         UiControlBundle(
@@ -418,7 +438,8 @@ class CarMindViewModel(
             uiNotice = flags[0] as String?,
             permissionMissing = flags[1] as Boolean,
             isFullscreenMode = flags[2] as Boolean,
-            isAlertsMuted = flags[3] as Boolean
+            isAlertsMuted = flags[3] as Boolean,
+            canUndoGlobalStyle = flags[4] as Boolean
         )
     }
 
@@ -742,6 +763,13 @@ class CarMindViewModel(
         val dashConfig = rootCfg.dashConfig
         val b2 = rootCfg.batch2
         val isConnected = engine.connectionState is ObdConnectionState.Connected
+        val isStandby = engine.connectionState is ObdConnectionState.AdapterStandbyIgnitionOff
+        val knownForVehicle = prefs.knownSupportedSensorsByVehicle[vmBundle.activeVehicle.id].orEmpty()
+        val effectiveUnsupported = if (isStandby) {
+            emptySet()
+        } else {
+            engine.unsupportedSensorIds - knownForVehicle
+        }
         val baseDerived = TelemetryAnalytics.compute(
             telemetry = engine.telemetry,
             preferences = prefs,
@@ -786,7 +814,7 @@ class CarMindViewModel(
             telemetry = engine.telemetry,
             derived = derived,
             isConnected = isConnected,
-            unsupportedSensorIds = engine.unsupportedSensorIds,
+            unsupportedSensorIds = effectiveUnsupported,
             suppressAudio = controls.isAlertsMuted ||
                 isEditingUiOpen.value ||
                 controls.destination == CarMindDestination.SETTINGS,
@@ -809,7 +837,7 @@ class CarMindViewModel(
             historyBySensor = historySnapshot,
             query = controls.monitorQuery,
             selectedCategory = controls.monitorCategory,
-            unsupportedSensorIds = engine.unsupportedSensorIds,
+            unsupportedSensorIds = effectiveUnsupported,
             sortSupportedFirst = controls.monitorSortSupportedFirst
         )
 
@@ -835,7 +863,7 @@ class CarMindViewModel(
             sessionSummary = sessionSummary,
             discoveredDevices = engine.discoveredDevices,
             isDiscovering = engine.isDiscovering,
-            unsupportedSensorIds = engine.unsupportedSensorIds,
+            unsupportedSensorIds = effectiveUnsupported,
             connectionLogs = engine.connectionLogs,
             monitorSortSupportedFirst = controls.monitorSortSupportedFirst,
             detectedNewVinPrompt = controls.detectedNewVinPrompt,
@@ -872,7 +900,8 @@ class CarMindViewModel(
             activeConditionalAlert = b2.activeConditionalAlert,
             isFloatingHudShowing = b2.isFloatingHudShowing,
             otaUpdateState = otaUpdateState,
-            batch3 = rootCfg.batch3
+            batch3 = rootCfg.batch3,
+            canUndoGlobalStyle = controls.canUndoGlobalStyle
         )
     }
         .flowOn(dispatcherProvider.default)
@@ -893,6 +922,7 @@ class CarMindViewModel(
         observeBatch2Lifecycle()
         observeEndOfTripPopup()
         observeAutoLaunchOnConnect()
+        observeKnownSupportedSensorsPersistence()
         if (autoStartMockOnInit) {
             startInitialMockSessionIfConfigured()
         }
@@ -1787,6 +1817,25 @@ class CarMindViewModel(
             is CarMindAction.UpdateAutoLaunchTarget -> {
                 viewModelScope.launch { userPreferencesRepository.setAutoLaunchTarget(action.target) }
             }
+            is CarMindAction.UpdateAutoLaunchOnEngineStart -> {
+                viewModelScope.launch { userPreferencesRepository.setAutoLaunchOnEngineStart(action.enabled) }
+            }
+            is CarMindAction.UpdateAppFontStyle -> {
+                viewModelScope.launch { userPreferencesRepository.setAppFontStyle(action.style) }
+            }
+            is CarMindAction.ApplyGlobalStyleBatch -> applyGlobalStyleBatch(action.request)
+            CarMindAction.UndoGlobalStyleBatch -> undoGlobalStyleBatch()
+            is CarMindAction.ApplyWidgetFormatPainter -> applyWidgetFormatPainter(action)
+            is CarMindAction.DuplicateDashboardPage -> duplicateDashboardPage(action.pageId)
+            is CarMindAction.SavePageAsCustomPreset -> savePageAsCustomPreset(action.pageId, action.presetName)
+            is CarMindAction.ApplyCustomDashboardPreset -> applyCustomDashboardPreset(action.presetId)
+            is CarMindAction.RenameCustomDashboardPreset -> renameCustomDashboardPreset(action.presetId, action.newName)
+            is CarMindAction.DeleteCustomDashboardPreset -> deleteCustomDashboardPreset(action.presetId)
+            is CarMindAction.ImportThemeStylePackage -> importThemeStylePackage(
+                rawPayload = action.rawPayload,
+                importPage = action.importPage,
+                importThemeAndGlobal = action.importThemeAndGlobal
+            )
 
             is CarMindAction.UpdateWarmUpBannerEnabled -> {
                 viewModelScope.launch { userPreferencesRepository.setWarmUpBannerEnabled(action.enabled) }
@@ -4153,6 +4202,9 @@ class CarMindViewModel(
                             dangerHex = p.customDangerOverrideHex
                         )
                         userPreferencesRepository.setUpdateManifestUrl(p.updateManifestUrl)
+                        userPreferencesRepository.setAutoLaunchOnEngineStart(p.autoLaunchOnEngineStart)
+                        userPreferencesRepository.setAppFontStyle(p.appFontStyle)
+                        userPreferencesRepository.saveCustomDashboardPresets(p.customDashboardPresets)
                         payload.dashboardConfig?.let { dash ->
                             userPreferencesRepository.saveDashboardConfig(dash)
                         }
@@ -5156,6 +5208,7 @@ class CarMindViewModel(
         }
 
     fun handleAutoWakeLaunch(targetName: String?) {
+        if (!preferencesFlow.value.autoLaunchOnEngineStart) return
         val target = runCatching {
             targetName?.let { AutoLaunchTarget.valueOf(it) }
         }.getOrNull() ?: preferencesFlow.value.autoLaunchTarget
@@ -5185,6 +5238,9 @@ class CarMindViewModel(
                 val isConnected = state is ObdConnectionState.Connected
                 if (isConnected && !wasConnected) {
                     wasConnected = true
+                    if (!preferencesFlow.value.autoLaunchOnEngineStart) {
+                        return@collect
+                    }
                     when (preferencesFlow.value.autoLaunchTarget) {
                         AutoLaunchTarget.HOME -> Unit
                         AutoLaunchTarget.DASHBOARD -> {
@@ -5200,10 +5256,259 @@ class CarMindViewModel(
                             }
                         }
                     }
-                } else if (!isConnected) {
+                } else if (!isConnected && state !is ObdConnectionState.Connecting &&
+                    state !is ObdConnectionState.Initializing && state !is ObdConnectionState.Error
+                ) {
                     wasConnected = false
                 }
             }
+        }
+    }
+
+    private fun observeKnownSupportedSensorsPersistence() {
+        viewModelScope.launch {
+            val vehicleRepo = vehicleRepository
+            if (vehicleRepo != null) {
+                combine(
+                    vehicleRepo.activeVehicle,
+                    preferencesFlow.map { it.knownSupportedSensorsByVehicle }.distinctUntilChanged()
+                ) { vehicle, map -> vehicle.id to map[vehicle.id].orEmpty() }
+                    .distinctUntilChanged()
+                    .collect { (_, savedSet) ->
+                        if (savedSet.isNotEmpty()) {
+                            engineProvider(ObdEngineMode.BLUETOOTH).setKnownSupportedSensorIds(savedSet)
+                        }
+                    }
+            }
+        }
+        viewModelScope.launch {
+            activeKnownSupportedSensorIds
+                .distinctUntilChanged()
+                .collect { discovered ->
+                    if (discovered.isEmpty()) return@collect
+                    val vehicleId = vehicleRepository?.activeVehicle?.value?.id ?: 0L
+                    val existing = preferencesFlow.value.knownSupportedSensorsByVehicle[vehicleId].orEmpty()
+                    if (!existing.containsAll(discovered)) {
+                        userPreferencesRepository.setKnownSupportedSensors(vehicleId, existing + discovered)
+                    }
+                }
+        }
+    }
+
+    private fun applyGlobalStyleBatch(request: GlobalBatchStyleRequest) {
+        viewModelScope.launch {
+            actionMutex.withLock {
+                val curConfig = dashboardConfigFlow.value
+                val curFont = preferencesFlow.value.appFontStyle
+                globalStyleUndoSnapshot.value = GlobalStyleUndoSnapshot(
+                    dashboardConfig = curConfig,
+                    appFontStyle = curFont
+                )
+                val (nextConfig, nextFont) = GlobalStyleBatchApplier.applyBatch(
+                    config = curConfig,
+                    currentAppFont = curFont,
+                    request = request
+                )
+                userPreferencesRepository.saveDashboardConfig(nextConfig)
+                if (nextFont != curFont) {
+                    userPreferencesRepository.setAppFontStyle(nextFont)
+                }
+            }
+            uiNoticeMessage.value = "تم تطبيق التنسيق الشامل (يمكنك التراجع بضغطة واحدة)."
+        }
+    }
+
+    private fun undoGlobalStyleBatch() {
+        val snapshot = globalStyleUndoSnapshot.value ?: return
+        viewModelScope.launch {
+            actionMutex.withLock {
+                userPreferencesRepository.saveDashboardConfig(snapshot.dashboardConfig)
+                userPreferencesRepository.setAppFontStyle(snapshot.appFontStyle)
+                globalStyleUndoSnapshot.value = null
+            }
+            uiNoticeMessage.value = "تم التراجع عن آخر تنسيق شامل."
+        }
+    }
+
+    private fun applyWidgetFormatPainter(action: CarMindAction.ApplyWidgetFormatPainter) {
+        viewModelScope.launch {
+            var affected = 0
+            actionMutex.withLock {
+                val curConfig = dashboardConfigFlow.value
+                globalStyleUndoSnapshot.value = GlobalStyleUndoSnapshot(
+                    dashboardConfig = curConfig,
+                    appFontStyle = preferencesFlow.value.appFontStyle
+                )
+                val updatedPages = curConfig.pages.map { page ->
+                    val pageMatches = action.applyToAllPages || page.id == action.targetPageId
+                    if (!pageMatches) {
+                        page
+                    } else {
+                        page.copy(
+                            widgets = page.widgets.map { target ->
+                                val isSelf = page.id == action.sourcePageId && target.id == action.sourceWidget.id
+                                val isTargeted = action.targetWidgetIds.isEmpty() || target.id in action.targetWidgetIds
+                                if (!isSelf && isTargeted && target.style.displayStyle != WidgetDisplayStyle.EMPTY_SPACE) {
+                                    affected++
+                                    DashboardStyleCopier.applyFormatPainter(
+                                        sourceStyle = action.sourceWidget.style,
+                                        target = target,
+                                        flags = action.flags
+                                    )
+                                } else {
+                                    target
+                                }
+                            }
+                        )
+                    }
+                }
+                userPreferencesRepository.saveDashboardConfig(curConfig.copy(pages = updatedPages))
+            }
+            uiNoticeMessage.value = if (affected > 0) {
+                "تم نسخ التنسيق إلى $affected عداد (يمكنك التراجع)."
+            } else {
+                "لم يتم العثور على عدادات مطابقة."
+            }
+        }
+    }
+
+    private fun duplicateDashboardPage(pageId: String) {
+        viewModelScope.launch {
+            var createdTitle = ""
+            actionMutex.withLock {
+                val curConfig = dashboardConfigFlow.value
+                val source = curConfig.pages.firstOrNull { it.id == pageId } ?: return@withLock
+                val cloned = DashboardStyleCopier.clonePage(source)
+                createdTitle = cloned.title
+                userPreferencesRepository.saveDashboardConfig(
+                    curConfig.copy(
+                        activePageId = cloned.id,
+                        pages = curConfig.pages + cloned
+                    )
+                )
+            }
+            if (createdTitle.isNotEmpty()) {
+                uiNoticeMessage.value = "تم استنساخ الصفحة: «$createdTitle»."
+            }
+        }
+    }
+
+    private fun savePageAsCustomPreset(pageId: String, presetName: String) {
+        val cleanName = presetName.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            actionMutex.withLock {
+                val source = dashboardConfigFlow.value.pages.firstOrNull { it.id == pageId } ?: return@withLock
+                val cloned = DashboardStyleCopier.clonePage(source, newTitle = cleanName)
+                val newPreset = CustomDashboardPreset(
+                    id = "preset_${java.util.UUID.randomUUID().toString().replace("-", "").take(10)}",
+                    name = cleanName,
+                    savedAtMs = System.currentTimeMillis(),
+                    page = cloned
+                )
+                val updated = preferencesFlow.value.customDashboardPresets + newPreset
+                userPreferencesRepository.saveCustomDashboardPresets(updated)
+            }
+            uiNoticeMessage.value = "تم حفظ القالب الشخصي «$cleanName» داخل قوالبي الخاصة."
+        }
+    }
+
+    private fun applyCustomDashboardPreset(presetId: String) {
+        viewModelScope.launch {
+            var createdTitle = ""
+            actionMutex.withLock {
+                val preset = preferencesFlow.value.customDashboardPresets.firstOrNull { it.id == presetId }
+                    ?: return@withLock
+                val newPage = DashboardStyleCopier.clonePage(preset.page, newTitle = preset.name)
+                createdTitle = newPage.title
+                val curConfig = dashboardConfigFlow.value
+                userPreferencesRepository.saveDashboardConfig(
+                    curConfig.copy(
+                        activePageId = newPage.id,
+                        pages = curConfig.pages + newPage
+                    )
+                )
+            }
+            if (createdTitle.isNotEmpty()) {
+                uiNoticeMessage.value = "تمت إضافة صفحة من القالب الشخصي «$createdTitle»."
+            }
+        }
+    }
+
+    private fun renameCustomDashboardPreset(presetId: String, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            actionMutex.withLock {
+                val updated = preferencesFlow.value.customDashboardPresets.map { preset ->
+                    if (preset.id == presetId) {
+                        preset.copy(name = cleanName, page = preset.page.copy(title = cleanName))
+                    } else {
+                        preset
+                    }
+                }
+                userPreferencesRepository.saveCustomDashboardPresets(updated)
+            }
+            uiNoticeMessage.value = "تم تحديث اسم القالب إلى «$cleanName»."
+        }
+    }
+
+    private fun deleteCustomDashboardPreset(presetId: String) {
+        viewModelScope.launch {
+            actionMutex.withLock {
+                val updated = preferencesFlow.value.customDashboardPresets.filterNot { it.id == presetId }
+                userPreferencesRepository.saveCustomDashboardPresets(updated)
+            }
+            uiNoticeMessage.value = "تم حذف القالب الشخصي."
+        }
+    }
+
+    private fun importThemeStylePackage(
+        rawPayload: String,
+        importPage: Boolean,
+        importThemeAndGlobal: Boolean
+    ) {
+        viewModelScope.launch {
+            val parsed = ThemeStyleShareCodec.fromJsonOrQrString(rawPayload)
+            val pkg = parsed.getOrElse { err ->
+                uiNoticeMessage.value = err.message ?: "تعذّر استيراد حزمة الثيم."
+                return@launch
+            }
+            actionMutex.withLock {
+                val curConfig = dashboardConfigFlow.value
+                val curFont = preferencesFlow.value.appFontStyle
+                globalStyleUndoSnapshot.value = GlobalStyleUndoSnapshot(
+                    dashboardConfig = curConfig,
+                    appFontStyle = curFont
+                )
+
+                var nextConfig = curConfig
+                if (importThemeAndGlobal) {
+                    pkg.customThemeConfig?.let { userPreferencesRepository.setCustomThemeConfig(it) }
+                    pkg.selectedThemeId?.let { userPreferencesRepository.setSelectedThemeId(it) }
+                    pkg.appFontStyle?.let { userPreferencesRepository.setAppFontStyle(it) }
+                    pkg.surfaceTexture?.let { userPreferencesRepository.setSurfaceTexture(it) }
+                    val gs = curConfig.globalSettings
+                    nextConfig = nextConfig.copy(
+                        globalSettings = gs.copy(
+                            surfaceTexture = pkg.surfaceTexture ?: gs.surfaceTexture,
+                            gaugeSmoothness = pkg.gaugeSmoothness ?: gs.gaugeSmoothness,
+                            gridSpacingDp = pkg.gridSpacingDp ?: gs.gridSpacingDp,
+                            safeMarginHorizontalDp = pkg.safeMarginHorizontalDp ?: gs.safeMarginHorizontalDp,
+                            safeMarginVerticalDp = pkg.safeMarginVerticalDp ?: gs.safeMarginVerticalDp
+                        )
+                    )
+                }
+                if (importPage && pkg.page != null) {
+                    val freshPage = DashboardStyleCopier.clonePage(pkg.page, newTitle = pkg.page.title)
+                    nextConfig = nextConfig.copy(
+                        activePageId = freshPage.id,
+                        pages = nextConfig.pages + freshPage
+                    )
+                }
+                userPreferencesRepository.saveDashboardConfig(nextConfig)
+            }
+            uiNoticeMessage.value = "تم استيراد «${pkg.packageName}» بنجاح."
         }
     }
 

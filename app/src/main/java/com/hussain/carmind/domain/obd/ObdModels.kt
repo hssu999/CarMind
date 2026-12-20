@@ -62,12 +62,43 @@ class ObdException(
 ) : Exception(message, cause)
 
 /**
+ * Strict 3-state connection phase for OBD-II adapter & vehicle ECU lifecycle.
+ */
+enum class ObdConnectionPhase {
+    DISCONNECTED,
+    ADAPTER_STANDBY_IGNITION_OFF,
+    CONNECTED_ECU_LIVE
+}
+
+/**
  * Lifecycle state of an [ObdEngine] connection session.
  */
 sealed interface ObdConnectionState {
     data object Disconnected : ObdConnectionState
     data class Connecting(val deviceName: String, val deviceAddress: String) : ObdConnectionState
     data class Initializing(val deviceName: String, val stepCommand: String) : ObdConnectionState
+    /**
+     * Bluetooth & ELM327/vLinker are connected and responding (e.g. `ATRV`), but the vehicle ECU
+     * is asleep / ignition is OFF. Do NOT disconnect/reconnect in a loop.
+     */
+    data class AdapterStandbyIgnitionOff(
+        val device: ObdDevice,
+        val batteryVoltage: Float? = null,
+        val protocolDescription: String = ""
+    ) : ObdConnectionState
     data class Connected(val device: ObdDevice, val protocolDescription: String = "") : ObdConnectionState
     data class Error(val error: ObdError) : ObdConnectionState
 }
+
+/**
+ * Maps any fine-grained [ObdConnectionState] to the strict 3-state [ObdConnectionPhase].
+ */
+val ObdConnectionState.connectionPhase: ObdConnectionPhase
+    get() = when (this) {
+        is ObdConnectionState.Connected -> ObdConnectionPhase.CONNECTED_ECU_LIVE
+        is ObdConnectionState.AdapterStandbyIgnitionOff -> ObdConnectionPhase.ADAPTER_STANDBY_IGNITION_OFF
+        ObdConnectionState.Disconnected,
+        is ObdConnectionState.Connecting,
+        is ObdConnectionState.Initializing,
+        is ObdConnectionState.Error -> ObdConnectionPhase.DISCONNECTED
+    }

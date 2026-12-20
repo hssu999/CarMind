@@ -19,8 +19,10 @@ import com.hussain.carmind.data.dashboard.DashboardDefaults
 import com.hussain.carmind.data.performance.PerformanceHistoryJsonSerializer
 import com.hussain.carmind.domain.alerts.ConditionalAlertDefaults
 import com.hussain.carmind.domain.alerts.ConditionalAlertRule
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
+import com.hussain.carmind.domain.dashboard.TitleFontStyle
 import com.hussain.carmind.domain.performance.PerformanceRunRecord
 import com.hussain.carmind.ui.theme.CarThemeCatalog
 import com.hussain.carmind.ui.theme.CarThemePresets
@@ -118,6 +120,10 @@ class DataStoreUserPreferencesRepository(
         val THEME_WARNING_OVERRIDE_HEX = stringPreferencesKey("theme_warning_override_hex")
         val THEME_DANGER_OVERRIDE_HEX = stringPreferencesKey("theme_danger_override_hex")
         val UPDATE_MANIFEST_URL = stringPreferencesKey("update_manifest_url")
+        val AUTO_LAUNCH_ON_ENGINE_START = booleanPreferencesKey("auto_launch_on_engine_start")
+        val KNOWN_SUPPORTED_PIDS_BY_VEHICLE_JSON = stringPreferencesKey("known_supported_pids_by_vehicle_json")
+        val CUSTOM_DASHBOARD_PRESETS_JSON = stringPreferencesKey("custom_dashboard_presets_json")
+        val APP_FONT_STYLE = stringPreferencesKey("app_font_style")
     }
 
     override val preferences: Flow<CarMindPreferences> = dataStore.data
@@ -331,7 +337,17 @@ class DataStoreUserPreferencesRepository(
                     prefs[Keys.THEME_DANGER_OVERRIDE_HEX]
                 ),
                 updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL]
-                    ?: CarMindPreferences.DEFAULT_UPDATE_MANIFEST_URL
+                    ?: CarMindPreferences.DEFAULT_UPDATE_MANIFEST_URL,
+                autoLaunchOnEngineStart = prefs[Keys.AUTO_LAUNCH_ON_ENGINE_START] ?: false,
+                knownSupportedSensorsByVehicle = parseKnownSupportedMap(
+                    prefs[Keys.KNOWN_SUPPORTED_PIDS_BY_VEHICLE_JSON]
+                ),
+                customDashboardPresets = DashboardConfigJsonSerializer.customPresetsFromJson(
+                    prefs[Keys.CUSTOM_DASHBOARD_PRESETS_JSON]
+                ),
+                appFontStyle = TitleFontStyle.entries.firstOrNull {
+                    it.name == prefs[Keys.APP_FONT_STYLE]
+                } ?: TitleFontStyle.CAIRO
             )
         }
         .flowOn(dispatcherProvider.io)
@@ -792,6 +808,68 @@ class DataStoreUserPreferencesRepository(
 
     override suspend fun setUpdateManifestUrl(url: String) {
         editOnIo { prefs -> prefs[Keys.UPDATE_MANIFEST_URL] = url.trim() }
+    }
+
+    override suspend fun setAutoLaunchOnEngineStart(enabled: Boolean) {
+        editOnIo { prefs -> prefs[Keys.AUTO_LAUNCH_ON_ENGINE_START] = enabled }
+    }
+
+    override suspend fun setKnownSupportedSensors(vehicleId: Long, sensorIds: Set<String>) {
+        val cleaned = sensorIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        editOnIo { prefs ->
+            val current = parseKnownSupportedMap(prefs[Keys.KNOWN_SUPPORTED_PIDS_BY_VEHICLE_JSON])
+                .toMutableMap()
+            val merged = (current[vehicleId].orEmpty() + cleaned)
+            if (merged.isEmpty()) {
+                current.remove(vehicleId)
+            } else {
+                current[vehicleId] = merged
+            }
+            prefs[Keys.KNOWN_SUPPORTED_PIDS_BY_VEHICLE_JSON] = encodeKnownSupportedMap(current)
+        }
+    }
+
+    override suspend fun saveCustomDashboardPresets(presets: List<CustomDashboardPreset>) {
+        val json = DashboardConfigJsonSerializer.customPresetsToJson(presets)
+        editOnIo { prefs -> prefs[Keys.CUSTOM_DASHBOARD_PRESETS_JSON] = json }
+    }
+
+    override suspend fun setAppFontStyle(style: TitleFontStyle) {
+        editOnIo { prefs -> prefs[Keys.APP_FONT_STYLE] = style.name }
+    }
+
+    private fun parseKnownSupportedMap(raw: String?): Map<Long, Set<String>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val vehicleId = key.toLongOrNull() ?: continue
+                    val arr = obj.optJSONArray(key) ?: continue
+                    val set = buildSet {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optString(i, "").trim()
+                            if (item.isNotEmpty()) add(item)
+                        }
+                    }
+                    if (set.isNotEmpty()) put(vehicleId, set)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeKnownSupportedMap(map: Map<Long, Set<String>>): String {
+        val root = JSONObject()
+        map.forEach { (vehicleId, sensors) ->
+            if (sensors.isNotEmpty()) {
+                val arr = JSONArray()
+                sensors.sorted().forEach { arr.put(it) }
+                root.put(vehicleId.toString(), arr)
+            }
+        }
+        return root.toString()
     }
 
     private fun parseFloatingHudSensors(raw: String?): List<String> {

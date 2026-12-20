@@ -74,6 +74,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hussain.carmind.data.dashboard.ThemeStylePackage
+import com.hussain.carmind.domain.dashboard.CustomDashboardPreset
 import com.hussain.carmind.domain.dashboard.DashboardLayoutStyle
 import com.hussain.carmind.domain.dashboard.DashboardPage
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
@@ -82,6 +84,10 @@ import com.hussain.carmind.domain.dashboard.WidgetDisplayStyle
 import com.hussain.carmind.domain.dashboard.WidgetStyle
 import com.hussain.carmind.domain.obd.ObdConnectionState
 import com.hussain.carmind.domain.obd.SilentDtcBadgeState
+import com.hussain.carmind.ui.theme.LocalAdapterStandby
+import com.hussain.carmind.ui.theme.LocalGaugeSmoothness
+import com.hussain.carmind.ui.theme.LocalGlobalDynamicColorMorphing
+import androidx.compose.runtime.CompositionLocalProvider
 import com.hussain.carmind.ui.common.CarBidi
 import com.hussain.carmind.ui.common.CarMindIcons
 import com.hussain.carmind.ui.common.CarOverflowMenuButton
@@ -206,6 +212,11 @@ fun DashboardScreen(
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
     var showConditionalAlertsDialog by remember { mutableStateOf(false) }
     var showThemeStudioDialog by remember { mutableStateOf(false) }
+    var formatPainterTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
+    var showGlobalStyleApply by remember { mutableStateOf(false) }
+    var savePresetTargetPage by remember { mutableStateOf<DashboardPage?>(null) }
+    var renamePresetTarget by remember { mutableStateOf<CustomDashboardPreset?>(null) }
+    var showThemeShareDialog by remember { mutableStateOf(false) }
 
     val dashboardContext = androidx.compose.ui.platform.LocalContext.current
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
@@ -237,7 +248,12 @@ fun DashboardScreen(
         pageEditTarget != null ||
         showFloatingHudSettings ||
         showOverlayPermissionDialog ||
-        showConditionalAlertsDialog
+        showConditionalAlertsDialog ||
+        formatPainterTarget != null ||
+        showGlobalStyleApply ||
+        savePresetTargetPage != null ||
+        renamePresetTarget != null ||
+        showThemeShareDialog
 
     LaunchedEffect(isEditingOverlayOpen) {
         onAction(CarMindAction.SetEditingUiOpen(isEditingOverlayOpen))
@@ -318,6 +334,15 @@ fun DashboardScreen(
                     onOpenConditionalAlerts = { showConditionalAlertsDialog = true },
                     onOpenPageManager = { showPageManager = true },
                     onOpenGlobalSettings = { showGlobalSettings = true },
+                    onOpenGlobalStyleApply = { showGlobalStyleApply = true },
+                    onUndoGlobalStyle = { onAction(CarMindAction.UndoGlobalStyleBatch) },
+                    onDuplicateCurrentPage = {
+                        currentPage?.let { onAction(CarMindAction.DuplicateDashboardPage(it.id)) }
+                    },
+                    onSaveCurrentPageAsPreset = {
+                        currentPage?.let { savePresetTargetPage = it }
+                    },
+                    onOpenThemeShare = { showThemeShareDialog = true },
                     onResetStats = { onAction(CarMindAction.ResetWidgetStats(null)) },
                     onToggleMute = { onAction(CarMindAction.ToggleAlertsMuted) },
                     onOpenHelp = { showHelpDialog = true },
@@ -408,6 +433,11 @@ fun DashboardScreen(
             }
 
             // HorizontalPager Multi-Page Canvas (Mirrored horizontally when HUD Mode is ON)
+            CompositionLocalProvider(
+                LocalGaugeSmoothness provides globalSettings.gaugeSmoothness,
+                LocalGlobalDynamicColorMorphing provides globalSettings.globalDynamicColorMorphing,
+                LocalAdapterStandby provides uiState.isAdapterStandby
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -423,20 +453,20 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxSize()
                     ) { pageIndex ->
                         val page = pages.getOrNull(pageIndex) ?: return@HorizontalPager
-                        val outerPadH = when {
-                            page.layoutStyle == DashboardLayoutStyle.FULL_BLEED_WALL -> 0.dp
-                            isFullscreen || isShortLandscape -> 6.dp
-                            else -> 10.dp
+                        val outerPadH = if (page.layoutStyle == DashboardLayoutStyle.FULL_BLEED_WALL) {
+                            0.dp
+                        } else {
+                            globalSettings.safeMarginHorizontalDp.coerceIn(0, 24).dp
                         }
-                        val outerPadBottom = when {
-                            page.layoutStyle == DashboardLayoutStyle.FULL_BLEED_WALL -> 0.dp
-                            isFullscreen || isShortLandscape -> 4.dp
-                            else -> 8.dp
+                        val outerPadV = if (page.layoutStyle == DashboardLayoutStyle.FULL_BLEED_WALL) {
+                            0.dp
+                        } else {
+                            globalSettings.safeMarginVerticalDp.coerceIn(0, 24).dp
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = outerPadH, end = outerPadH, bottom = outerPadBottom)
+                                .padding(horizontal = outerPadH, vertical = outerPadV)
                         ) {
                             DashboardPageGrid(
                                 page = page,
@@ -486,6 +516,7 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -551,6 +582,11 @@ fun DashboardScreen(
                     quickEditTarget = null
                     editorTarget = pageId to updated
                 },
+                onOpenFormatPainter = { updated ->
+                    onAction(CarMindAction.UpdateDashboardWidget(pageId, updated))
+                    quickEditTarget = null
+                    formatPainterTarget = pageId to updated
+                },
                 onChangeSensor = {
                     quickEditTarget = null
                     sensorChangeTarget = pageId to widget
@@ -609,7 +645,7 @@ fun DashboardScreen(
                 },
                 onCopyStyle = {
                     actionMenuTarget = null
-                    copyStyleTarget = pageId to widget
+                    formatPainterTarget = pageId to widget
                 },
                 onOpenPageSettings = {
                     actionMenuTarget = null
@@ -647,6 +683,11 @@ fun DashboardScreen(
                     )
                 )
                 editorTarget = null
+            },
+            onOpenFormatPainter = { updated ->
+                onAction(CarMindAction.UpdateDashboardWidget(pageId, updated))
+                editorTarget = null
+                formatPainterTarget = pageId to updated
             },
             onResetStats = { widgetId ->
                 onAction(CarMindAction.ResetWidgetStats(widgetId))
@@ -790,6 +831,17 @@ fun DashboardScreen(
             },
             onDeletePage = { pageId ->
                 onAction(CarMindAction.DeleteDashboardPage(pageId))
+            },
+            onDuplicatePage = { pageId ->
+                onAction(CarMindAction.DuplicateDashboardPage(pageId))
+            },
+            onSavePageAsPreset = { page ->
+                showPageManager = false
+                savePresetTargetPage = page
+            },
+            onOpenThemeShare = {
+                showPageManager = false
+                showThemeShareDialog = true
             }
         )
     }
@@ -806,6 +858,19 @@ fun DashboardScreen(
                 }
             } else {
                 null
+            },
+            customPresets = uiState.preferences.customDashboardPresets,
+            onSelectCustomPreset = if (isNew) {
+                { presetId ->
+                    onAction(CarMindAction.ApplyCustomDashboardPreset(presetId))
+                    pageEditTarget = null
+                }
+            } else null,
+            onRenameCustomPreset = { preset ->
+                renamePresetTarget = preset
+            },
+            onDeleteCustomPreset = { presetId ->
+                onAction(CarMindAction.DeleteCustomDashboardPreset(presetId))
             },
             onSave = { title, rows, cols, autoCols, layoutStyle, twinDialSwapped ->
                 if (isNew || existingPage == null) {
@@ -871,7 +936,95 @@ fun DashboardScreen(
             },
             onResetDefaults = {
                 onAction(CarMindAction.ResetDashboardToDefaults)
+            },
+            onOpenGlobalStyleApply = {
+                showGlobalStyleApply = true
             }
+        )
+    }
+
+    formatPainterTarget?.let { (sourcePageId, sourceWidget) ->
+        val targetPage = pages.firstOrNull { it.id == sourcePageId }
+        if (targetPage != null) {
+            WidgetFormatPainterDialog(
+                sourceWidget = sourceWidget,
+                currentPage = targetPage,
+                onDismiss = { formatPainterTarget = null },
+                onApply = { flags, targetIds, applyAllPages ->
+                    onAction(
+                        CarMindAction.ApplyWidgetFormatPainter(
+                            sourcePageId = sourcePageId,
+                            sourceWidget = sourceWidget,
+                            flags = flags,
+                            targetPageId = sourcePageId,
+                            targetWidgetIds = targetIds,
+                            applyToAllPages = applyAllPages
+                        )
+                    )
+                    formatPainterTarget = null
+                }
+            )
+        }
+    }
+
+    if (showGlobalStyleApply) {
+        GlobalStyleApplyDialog(
+            currentAppFontStyle = uiState.preferences.appFontStyle,
+            canUndo = uiState.canUndoGlobalStyle,
+            onDismiss = { showGlobalStyleApply = false },
+            onApply = { req ->
+                onAction(CarMindAction.ApplyGlobalStyleBatch(req))
+            },
+            onUndo = {
+                onAction(CarMindAction.UndoGlobalStyleBatch)
+            }
+        )
+    }
+
+    savePresetTargetPage?.let { pageToSave ->
+        SaveCustomPresetDialog(
+            defaultName = pageToSave.title,
+            onDismiss = { savePresetTargetPage = null },
+            onConfirmSave = { name ->
+                onAction(CarMindAction.SavePageAsCustomPreset(pageToSave.id, name))
+                savePresetTargetPage = null
+            }
+        )
+    }
+
+    renamePresetTarget?.let { preset ->
+        RenameCustomPresetDialog(
+            currentName = preset.name,
+            onDismiss = { renamePresetTarget = null },
+            onConfirmRename = { newName ->
+                onAction(CarMindAction.RenameCustomDashboardPreset(preset.id, newName))
+                renamePresetTarget = null
+            }
+        )
+    }
+
+    if (showThemeShareDialog) {
+        val themeOnlyPkg = ThemeStylePackage(
+            packageName = currentPage?.title ?: "ثيم CarMind",
+            selectedThemeId = uiState.preferences.selectedThemeId,
+            customThemeConfig = uiState.preferences.customThemeConfig,
+            appFontStyle = uiState.preferences.appFontStyle,
+            surfaceTexture = uiState.preferences.surfaceTexture,
+            gaugeSmoothness = globalSettings.gaugeSmoothness,
+            gridSpacingDp = globalSettings.gridSpacingDp,
+            safeMarginHorizontalDp = globalSettings.safeMarginHorizontalDp,
+            safeMarginVerticalDp = globalSettings.safeMarginVerticalDp,
+            page = null
+        )
+        val fullPkg = themeOnlyPkg.copy(page = currentPage)
+        ThemeStyleShareDialog(
+            themeAndGlobalPackage = themeOnlyPkg,
+            fullPageAndThemePackage = fullPkg,
+            onDismiss = { showThemeShareDialog = false },
+            onImportPayload = { raw, importPage, importTheme ->
+                onAction(CarMindAction.ImportThemeStylePackage(raw, importPage, importTheme))
+            },
+            onShowNotice = { msg -> onAction(CarMindAction.ShowNotice(msg)) }
         )
     }
 
@@ -1209,7 +1362,7 @@ private fun GridDashboardLayout(
             else -> page.columns.coerceIn(1, 6)
         }
         val allowScroll = !autoFitScreenHeight || isSplitScreenNarrow
-        val spacing = if (fullBleed) 1.dp else gridSpacingDp.coerceIn(4, 24).dp
+        val spacing = if (fullBleed) 1.dp else gridSpacingDp.coerceIn(2, 16).dp
         val configuredRows = page.rows.coerceIn(1, 10)
         val totalSlots = page.widgets.sumOf { it.normalizedColSpan.coerceAtMost(effectiveColumns) } +
             if (isEditMode) 1 else 0
@@ -1309,7 +1462,7 @@ private fun TwinDialCockpitLayout(
     val centerEntries = page.widgets.mapIndexedNotNull { idx, w ->
         if (idx == firstDialIdx || idx == secondDialIdx) null else idx to w
     }
-    val spacing = gridSpacingDp.coerceIn(4, 16).dp
+    val spacing = gridSpacingDp.coerceIn(2, 16).dp
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideLandscape = maxWidth >= 560.dp
@@ -1531,7 +1684,7 @@ private fun SupercarLinearCockpitLayout(
     onAddWidgetClick: () -> Unit
 ) {
     val palette = LocalCarColorPalette.current
-    val spacing = gridSpacingDp.coerceIn(4, 16).dp
+    val spacing = gridSpacingDp.coerceIn(2, 16).dp
     val rpmIdx = page.widgets.indexOfFirst { it.sensorId == SensorCatalog.ID_RPM }
     val rpmWidget = rpmIdx.takeIf { it >= 0 }?.let { page.widgets[it] }
     val speedIdx = page.widgets.indexOfFirst { it.sensorId == SensorCatalog.ID_SPEED && page.widgets.indexOf(it) != rpmIdx }
@@ -1657,7 +1810,7 @@ private fun CenterHeroCockpitLayout(
     onWidgetLongClick: (WidgetConfig) -> Unit,
     onAddWidgetClick: () -> Unit
 ) {
-    val spacing = gridSpacingDp.coerceIn(4, 16).dp
+    val spacing = gridSpacingDp.coerceIn(2, 16).dp
     val heroWidget = page.widgets.firstOrNull()
     val sideEntries = page.widgets.drop(1).mapIndexed { i, w -> (i + 1) to w }
     val splitIdx = (sideEntries.size + 1) / 2
@@ -1829,7 +1982,7 @@ private fun SplitCommandDeckLayout(
     onWidgetLongClick: (WidgetConfig) -> Unit,
     onAddWidgetClick: () -> Unit
 ) {
-    val spacing = gridSpacingDp.coerceIn(4, 16).dp
+    val spacing = gridSpacingDp.coerceIn(2, 16).dp
     val heroEntries = page.widgets.take(2).mapIndexed { i, w -> i to w }
     val deckEntries = page.widgets.drop(2).mapIndexed { i, w -> (i + 2) to w }
 
@@ -1981,7 +2134,7 @@ private fun HudMinimalStripLayout(
     onWidgetLongClick: (WidgetConfig) -> Unit,
     onAddWidgetClick: () -> Unit
 ) {
-    val spacing = gridSpacingDp.coerceIn(4, 16).dp
+    val spacing = gridSpacingDp.coerceIn(2, 16).dp
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 560.dp
         val outerH = maxHeight
@@ -2209,6 +2362,11 @@ private fun UnifiedDashboardTopBar(
     onOpenConditionalAlerts: () -> Unit,
     onOpenPageManager: () -> Unit,
     onOpenGlobalSettings: () -> Unit,
+    onOpenGlobalStyleApply: () -> Unit,
+    onUndoGlobalStyle: () -> Unit,
+    onDuplicateCurrentPage: () -> Unit,
+    onSaveCurrentPageAsPreset: () -> Unit,
+    onOpenThemeShare: () -> Unit,
     onResetStats: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenHelp: () -> Unit,
@@ -2237,6 +2395,36 @@ private fun UnifiedDashboardTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (uiState.isAdapterStandby) {
+                    Surface(
+                        onClick = { onAction(CarMindAction.SelectDestination(CarMindDestination.OBD_CONNECT)) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = CarColors.AmberContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, CarColors.Amber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(CarColors.Amber)
+                            )
+                            Text(
+                                text = "السلف مطفأ • سكون",
+                                style = Typography.labelMedium,
+                                color = CarColors.Amber,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
                 if (uiState.isMockMode && uiState.isConnected) {
                     Surface(
                         onClick = { onAction(CarMindAction.Disconnect) },
@@ -2462,6 +2650,12 @@ private fun UnifiedDashboardTopBar(
                     onOpenConditionalAlerts = onOpenConditionalAlerts,
                     onOpenPageManager = onOpenPageManager,
                     onOpenGlobalSettings = onOpenGlobalSettings,
+                    onOpenGlobalStyleApply = onOpenGlobalStyleApply,
+                    onUndoGlobalStyle = onUndoGlobalStyle,
+                    canUndoGlobalStyle = uiState.canUndoGlobalStyle,
+                    onDuplicateCurrentPage = onDuplicateCurrentPage,
+                    onSaveCurrentPageAsPreset = onSaveCurrentPageAsPreset,
+                    onOpenThemeShare = onOpenThemeShare,
                     onResetStats = onResetStats,
                     onToggleMute = onToggleMute,
                     onAddWidget = onAddWidget,
@@ -2503,6 +2697,12 @@ private fun DashboardOverflowMenu(
     onOpenConditionalAlerts: () -> Unit,
     onOpenPageManager: () -> Unit,
     onOpenGlobalSettings: () -> Unit,
+    onOpenGlobalStyleApply: () -> Unit,
+    onUndoGlobalStyle: () -> Unit,
+    canUndoGlobalStyle: Boolean,
+    onDuplicateCurrentPage: () -> Unit,
+    onSaveCurrentPageAsPreset: () -> Unit,
+    onOpenThemeShare: () -> Unit,
     onResetStats: () -> Unit,
     onToggleMute: () -> Unit,
     onAddWidget: () -> Unit,
@@ -2628,6 +2828,55 @@ private fun DashboardOverflowMenu(
             onClick = {
                 dismiss()
                 onOpenConditionalAlerts()
+            }
+        )
+        HorizontalDivider(color = CarColors.BorderSubtle)
+        CarOverflowMenuItem(
+            title = "التنسيق الشامل (تطبيق على الجميع)",
+            icon = CarMindIcons.Tune,
+            tint = accentColor,
+            onClick = {
+                dismiss()
+                onOpenGlobalStyleApply()
+            }
+        )
+        if (canUndoGlobalStyle) {
+            CarOverflowMenuItem(
+                title = "تراجع عن آخر تنسيق شامل",
+                icon = CarMindIcons.Refresh,
+                tint = CarColors.Amber,
+                onClick = {
+                    dismiss()
+                    onUndoGlobalStyle()
+                }
+            )
+        }
+        if (currentPage != null) {
+            CarOverflowMenuItem(
+                title = "استنساخ صفحة الطبلون",
+                icon = CarMindIcons.Copy,
+                tint = CarColors.Emerald,
+                onClick = {
+                    dismiss()
+                    onDuplicateCurrentPage()
+                }
+            )
+            CarOverflowMenuItem(
+                title = "حفظ كقالب شخصي",
+                icon = CarMindIcons.Layers,
+                tint = CarColors.Amber,
+                onClick = {
+                    dismiss()
+                    onSaveCurrentPageAsPreset()
+                }
+            )
+        }
+        CarOverflowMenuItem(
+            title = "تصدير ومشاركة الثيم / QR",
+            icon = CarMindIcons.Copy,
+            onClick = {
+                dismiss()
+                onOpenThemeShare()
             }
         )
         HorizontalDivider(color = CarColors.BorderSubtle)

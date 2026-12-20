@@ -1,5 +1,6 @@
 package com.hussain.carmind.ui.screens.dashboard
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -78,10 +79,13 @@ import com.hussain.carmind.ui.state.TelemetrySeverity
 import com.hussain.carmind.ui.theme.CarColors
 import com.hussain.carmind.ui.theme.CarThemeCatalog
 import com.hussain.carmind.ui.theme.CarTypography
+import com.hussain.carmind.ui.theme.LocalAdapterStandby
 import com.hussain.carmind.ui.theme.LocalCarColorPalette
 import com.hussain.carmind.ui.theme.LocalCarDisplayScale
 import com.hussain.carmind.ui.theme.LocalCarLiteGraphics
 import com.hussain.carmind.ui.theme.LocalCarSurfaceTexture
+import com.hussain.carmind.ui.theme.LocalGaugeSmoothness
+import com.hussain.carmind.ui.theme.LocalGlobalDynamicColorMorphing
 import com.hussain.carmind.ui.theme.Typography
 import java.util.Locale
 import kotlin.math.PI
@@ -104,6 +108,7 @@ fun DashboardWidgetCard(
     isConnected: Boolean,
     modifier: Modifier = Modifier,
     isSupported: Boolean = true,
+    isStandby: Boolean = LocalAdapterStandby.current,
     isEditMode: Boolean = false,
     isSwapSelected: Boolean = false,
     isSwapCandidate: Boolean = false,
@@ -121,20 +126,31 @@ fun DashboardWidgetCard(
         ?: metadata?.shortTitleAr
         ?: metadata?.titleArabic
         ?: widget.sensorId
-    val resolvedUnit = if (isSupported || !isConnected) {
+    val isBatteryInStandby = isStandby && (
+        widget.sensorId == SensorCatalog.ID_BATTERY ||
+            widget.sensorId == SensorCatalog.ID_CONTROL_MODULE_VOLTAGE
+        )
+    val resolvedUnit = if (isSupported || !isConnected || isStandby) {
         widget.customUnit?.takeIf { it.isNotBlank() } ?: metadata?.defaultUnit ?: ""
     } else {
         ""
     }
     val isSigned = (metadata?.supportsSignedDisplay == true) || style.minValue < 0f
 
-    val calibratedValue: Float? = if (isConnected && isSupported && rawValue != null) {
-        rawValue + style.calibrationOffset
-    } else {
-        null
+    val calibratedValue: Float? = when {
+        isBatteryInStandby && rawValue != null && rawValue > 0f -> rawValue + style.calibrationOffset
+        isStandby -> null
+        isConnected && isSupported && rawValue != null -> rawValue + style.calibrationOffset
+        else -> null
     }
 
     val valueText = when {
+        isBatteryInStandby && calibratedValue != null -> SensorCatalog.formatCalibratedValue(
+            value = calibratedValue,
+            decimalPlaces = style.decimalPlaces,
+            signed = false
+        )
+        isStandby -> "--"
         isConnected && !isSupported -> "غير مدعوم"
         calibratedValue != null -> SensorCatalog.formatCalibratedValue(
             value = calibratedValue,
@@ -144,16 +160,22 @@ fun DashboardWidgetCard(
         else -> "--"
     }
 
+    val activePalette = LocalCarColorPalette.current
+    val liteMode = LocalCarLiteGraphics.current
+    val gaugeSmoothness = LocalGaugeSmoothness.current
+    val globalDynamicMorphing = LocalGlobalDynamicColorMorphing.current
+
     val range = (style.maxValue - style.minValue).let { if (abs(it) < 0.0001f) 1f else it }
     val targetProgress = if (calibratedValue != null) {
         ((calibratedValue - style.minValue) / range).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val progressAnimSpec = rememberGaugeAnimationSpec(gaugeSmoothness, liteMode)
     val animatedProgress: State<Float> = animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-        label = "WidgetProgress110ms"
+        animationSpec = progressAnimSpec,
+        label = "WidgetProgressSmooth"
     )
 
     val effectiveRadiusDp = if (fullBleedTile) 0 else style.cornerRadiusDp.coerceIn(0, 36)
@@ -172,23 +194,41 @@ fun DashboardWidgetCard(
         return
     }
 
-    val activePalette = LocalCarColorPalette.current
-    val liteMode = LocalCarLiteGraphics.current
-
-    val renderColors = remember(widget, calibratedValue, isConnected, isSupported, activePalette, vehicleSpeedKmh) {
+    val renderColors = remember(
+        widget,
+        calibratedValue,
+        isConnected,
+        isSupported,
+        isStandby,
+        activePalette,
+        vehicleSpeedKmh,
+        globalDynamicMorphing
+    ) {
         resolveFullWidgetColors(
             widget = widget,
             calibratedValue = calibratedValue,
             isConnected = isConnected,
             isSupported = isSupported,
             palette = activePalette,
-            vehicleSpeedKmh = vehicleSpeedKmh
+            vehicleSpeedKmh = vehicleSpeedKmh,
+            isStandby = isStandby,
+            globalDynamicMorphing = globalDynamicMorphing
         )
     }
 
-    val visualAlertActive = renderColors.semanticSeverity == TelemetrySeverity.DANGER ||
-        (widget.alert.enabled && widget.alert.visualAlertEnabled &&
-            isWidgetAlertBreached(widget, calibratedValue, isConnected, isSupported, vehicleSpeedKmh))
+    val useMorphSmoothColor = (style.dynamicColorMorphing || globalDynamicMorphing) && !liteMode
+    val morphedAccentColor by animateColorAsState(
+        targetValue = renderColors.activeZoneOrSemanticColor,
+        animationSpec = tween(durationMillis = if (useMorphSmoothColor) 260 else 0),
+        label = "WidgetDynamicMorphColor"
+    )
+    val effectiveAccentColor = if (useMorphSmoothColor) morphedAccentColor else renderColors.activeZoneOrSemanticColor
+
+    val visualAlertActive = !isStandby && (
+        renderColors.semanticSeverity == TelemetrySeverity.DANGER ||
+            (widget.alert.enabled && widget.alert.visualAlertEnabled &&
+                isWidgetAlertBreached(widget, calibratedValue, isConnected, isSupported, vehicleSpeedKmh))
+        )
 
     val alertPulseState: State<Float> = if (visualAlertActive && !liteMode) {
         val transition = rememberInfiniteTransition(label = "CarMindAlertPulse")
@@ -217,23 +257,26 @@ fun DashboardWidgetCard(
         isSwapSelected -> CarColors.Amber
         isSwapCandidate -> CarColors.Cyan
         visualAlertActive -> alertRimColor
-        isEditMode -> CarColors.Cyan.copy(alpha = 0.72f)
-        else -> renderColors.border
+        isEditMode -> CarColors.Cyan.copy(alpha = 0.65f)
+        else -> renderColors.border.copy(alpha = style.borderOpacity.coerceIn(0f, 1f))
     }
     val borderWidth = when {
         fullBleedTile && !isEditMode && !isSwapSelected && !visualAlertActive -> 0.5.dp
-        isSwapSelected || visualAlertActive -> 2.dp
-        isSwapCandidate || isEditMode -> 1.5.dp
+        isSwapSelected || visualAlertActive -> 1.8.dp
+        isSwapCandidate || isEditMode -> 1.4.dp
         else -> 1.dp
     }
 
     val effectiveTexture = if (renderColors.isAlertFilled ||
-        (style.displayStyle == WidgetDisplayStyle.STATUS_PILL && isConnected && isSupported)
+        (style.displayStyle == WidgetDisplayStyle.STATUS_PILL && isConnected && isSupported && !isStandby)
     ) {
         SurfaceTexture.CLEAN_MATTE
     } else {
         surfaceTexture
     }
+
+    val drawMatteGlassSheen = !liteMode && !activePalette.isLight && !activePalette.isSunlightBoost &&
+        !renderColors.isAlertFilled && effectiveTexture == SurfaceTexture.CLEAN_MATTE
 
     Box(
         modifier = modifier
@@ -242,11 +285,23 @@ fun DashboardWidgetCard(
                 texture = effectiveTexture,
                 cardBgStart = renderColors.cardBgStart,
                 cardBgEnd = renderColors.cardBgEnd,
-                accentColor = renderColors.activeZoneOrSemanticColor,
+                accentColor = effectiveAccentColor,
                 liteGraphicsMode = liteMode,
                 isSunlightBoost = activePalette.isSunlightBoost
             )
             .drawBehind {
+                if (drawMatteGlassSheen) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.045f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.45f
+                        )
+                    )
+                }
                 if (visualAlertActive) {
                     val pulse = alertPulseState.value
                     val rPx = effectiveRadiusDp.dp.toPx()
@@ -286,8 +341,9 @@ fun DashboardWidgetCard(
                 colSpan = widget.normalizedColSpan,
                 pingMs = responsePingMs,
                 isConnected = isConnected,
+                isStandby = isStandby,
                 cardBgColor = renderColors.cardBgStart,
-                isAlertFilled = renderColors.isAlertFilled || (style.displayStyle == WidgetDisplayStyle.STATUS_PILL && isConnected && isSupported)
+                isAlertFilled = renderColors.isAlertFilled || (style.displayStyle == WidgetDisplayStyle.STATUS_PILL && isConnected && isSupported && !isStandby)
             )
 
             Box(
@@ -305,7 +361,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         pointerColor = renderColors.pointer,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
@@ -317,7 +373,7 @@ fun DashboardWidgetCard(
                         style = style,
                         valueText = valueText,
                         unit = resolvedUnit,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText
                     )
@@ -329,7 +385,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         pointerColor = renderColors.pointer,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
@@ -343,7 +399,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
                         scaleColor = renderColors.secondaryText,
@@ -357,7 +413,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         pointerColor = renderColors.pointer,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
@@ -372,7 +428,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
                         scaleColor = renderColors.secondaryText
@@ -386,7 +442,7 @@ fun DashboardWidgetCard(
                         valueText = valueText,
                         unit = resolvedUnit,
                         trackColor = renderColors.track,
-                        accentColor = renderColors.activeZoneOrSemanticColor,
+                        accentColor = effectiveAccentColor,
                         valueColor = renderColors.primaryText,
                         unitColor = renderColors.unitText,
                         scaleColor = renderColors.secondaryText,
@@ -516,15 +572,16 @@ private fun WidgetTopBand(
     colSpan: Int,
     pingMs: Int,
     isConnected: Boolean,
+    isStandby: Boolean = false,
     cardBgColor: Color,
     isAlertFilled: Boolean = false
 ) {
     val showTitleTop = style.titleStyle.placement == TextPlacement.TOP ||
         style.titleStyle.placement == TextPlacement.START ||
         style.titleStyle.placement == TextPlacement.END
-    val showPing = style.showPingMs && isConnected && pingMs > 0
+    val showPing = style.showPingMs && isConnected && !isStandby && pingMs > 0
 
-    if (!showTitleTop && !visualAlertActive && !isEditMode && !isSwapSelected && !showPing) {
+    if (!showTitleTop && !visualAlertActive && !isEditMode && !isSwapSelected && !showPing && !isStandby) {
         return
     }
 
@@ -557,6 +614,21 @@ private fun WidgetTopBand(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (isStandby) {
+                Surface(
+                    color = CarColors.AmberContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = "السلف مطفأ",
+                        style = Typography.labelSmall.copy(fontSize = 9.sp),
+                        color = CarColors.Amber,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
             if (showPing) {
                 val chipBg = CarThemeCatalog.blendColors(cardBgColor, valueColor, 0.14f)
                 Surface(

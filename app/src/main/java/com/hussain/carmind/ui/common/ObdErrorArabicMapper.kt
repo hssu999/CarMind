@@ -53,8 +53,10 @@ object ObdErrorArabicMapper {
             "جاري الاتصال بـ ${CarBidi.isolateLtr(state.deviceName)}"
         is ObdConnectionState.Initializing ->
             "جاري التهيئة (${CarBidi.isolateLtr(state.stepCommand)})"
+        is ObdConnectionState.AdapterStandbyIgnitionOff ->
+            "القطعة متصلة • السلف مطفأ (وضع السكون)"
         is ObdConnectionState.Connected ->
-            if (isMockMode) "وضع المحاكاة نشط" else "متصل بالسيارة"
+            if (isMockMode) "وضع المحاكاة نشط" else "متصل بالسيارة • المحرك نشط"
         is ObdConnectionState.Error ->
             "تعذّر الاتصال"
     }
@@ -66,6 +68,15 @@ object ObdErrorArabicMapper {
             CarBidi.isolateLtr(state.deviceAddress)
         is ObdConnectionState.Initializing ->
             "تنفيذ تسلسل أوامر ${CarBidi.isolateLtr("ELM327 / vLinker")}"
+        is ObdConnectionState.AdapterStandbyIgnitionOff ->
+            buildString {
+                append(CarBidi.isolateLtr(state.device.name))
+                state.batteryVoltage?.let { v ->
+                    append(" • ")
+                    append(CarBidi.isolateLtr(String.format(java.util.Locale.US, "%.1fV", v)))
+                }
+                append(" • فحص هادئ كل 12 ثانية بدون إعادة اتصال")
+            }
         is ObdConnectionState.Connected ->
             buildString {
                 append(CarBidi.isolateLtr(state.device.name))
