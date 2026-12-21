@@ -707,6 +707,7 @@ class CarMindViewModel(
             guidedDiagnosticEngine = guidedDiagnosticEngine,
             virtualDynoRepository = virtualDynoRepository,
             fuelFillupRepository = fuelFillupRepository,
+            loadTripSamples = { id -> tripRepository?.getTripSamples(id).orEmpty() },
             emitNotice = { msg -> uiNoticeMessage.value = msg },
             openAiAdvisorScreen = {
                 currentDestination.value = CarMindDestination.AI_ADVISOR
@@ -4388,11 +4389,13 @@ class CarMindViewModel(
         viewModelScope.launch {
             aiTransientFlow.value = aiTransientFlow.value.copy(analyzingTripId = tripId)
             try {
+                val samples = tripRepo.getTripSamples(tripId)
                 val res = client.analyzeTrip(
                     apiKey = prefs.geminiApiKey,
                     modelId = prefs.geminiFastModel,
                     trip = trip,
-                    preferences = prefs
+                    preferences = prefs,
+                    samples = samples
                 )
                 res.fold(
                     onSuccess = { output ->

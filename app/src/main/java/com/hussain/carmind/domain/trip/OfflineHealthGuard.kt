@@ -51,7 +51,11 @@ data class TripHealthInput(
     val idleStats: RegimeStatsSummary,
     val cruiseStats: RegimeStatsSummary,
     val highLoadStats: RegimeStatsSummary,
-    val coolantCriticalThresholdC: Int = 103
+    val coolantCriticalThresholdC: Int = 103,
+    val minRunningBatteryVoltage: Float = 0f,
+    val minCrankingBatteryVoltage: Float = 0f,
+    val batteryLowThresholdV: Float = 11.8f,
+    val timelineAnalysis: TripTimelineAnalysis? = null
 )
 
 data class TripHealthEvaluation(
@@ -66,7 +70,7 @@ data class TripHealthEvaluation(
  */
 object OfflineHealthGuard {
 
-    private const val MAX_AI_SUMMARY_BYTES = 1_950
+    private const val MAX_AI_SUMMARY_BYTES = 2_800
 
     fun evaluate(input: TripHealthInput): TripHealthEvaluation {
         val warningReasons = ArrayList<String>(4)
@@ -93,13 +97,23 @@ object OfflineHealthGuard {
             warningReasons.add("تم رصد أكواد أعطال مسجلة ($preview)")
         }
 
-        if (input.minBatteryVoltage in 5.0f..11.8f) {
+        val runningMinV = when {
+            input.minRunningBatteryVoltage > 4.0f -> input.minRunningBatteryVoltage
+            input.minCrankingBatteryVoltage <= 4.0f -> input.minBatteryVoltage
+            else -> 0f
+        }
+        if (runningMinV in 5.0f..11.8f) {
             warningReasons.add(
-                "هبوط حرج في جهد البطارية (${String.format(Locale.US, "%.1f", input.minBatteryVoltage)}V)"
+                "هبوط حرج في جهد البطارية أثناء تشغيل المحرك (${String.format(Locale.US, "%.1f", runningMinV)}V)"
             )
-        } else if (input.minBatteryVoltage in 11.81f..12.2f) {
+        } else if (runningMinV in 11.81f..12.2f) {
             watchReasons.add(
-                "جهد البطارية منخفض نسبياً (${String.format(Locale.US, "%.1f", input.minBatteryVoltage)}V)"
+                "جهد البطارية أثناء التشغيل منخفض نسبياً (${String.format(Locale.US, "%.1f", runningMinV)}V)"
+            )
+        }
+        if (input.minCrankingBatteryVoltage in 5.0f..9.59f) {
+            watchReasons.add(
+                "هبوط حاد في جهد السلف أثناء التشغيل (${String.format(Locale.US, "%.1f", input.minCrankingBatteryVoltage)}V) — يُنصح بفحص البطارية"
             )
         }
 
@@ -173,10 +187,31 @@ object OfflineHealthGuard {
                 put("maf_gs", round1(input.maxMafGs))
                 put("stft_abs", round1(input.maxAbsStft))
                 put("ltft_abs", round1(input.maxAbsLtft))
-                if (input.minBatteryVoltage > 0f) {
-                    put("batt_min_v", round1(input.minBatteryVoltage))
+                val reportedBattMin = when {
+                    input.minRunningBatteryVoltage > 4.0f -> input.minRunningBatteryVoltage
+                    input.minCrankingBatteryVoltage <= 4.0f && input.minBatteryVoltage > 0f -> input.minBatteryVoltage
+                    else -> 0f
+                }
+                if (reportedBattMin > 0f) {
+                    put("batt_min_v", round1(reportedBattMin))
+                }
+                if (input.minRunningBatteryVoltage > 4.0f) {
+                    put("batt_running_min_v", round1(input.minRunningBatteryVoltage))
+                }
+                if (input.minCrankingBatteryVoltage > 4.0f) {
+                    put("batt_cranking_min_v", round1(input.minCrankingBatteryVoltage))
                 }
             })
+
+            input.timelineAnalysis?.let { timeline ->
+                put(
+                    "events",
+                    TripTimelineAnalyzer.buildCompactEventsSummaryJson(
+                        analysis = timeline,
+                        batteryLowThresholdV = input.batteryLowThresholdV
+                    )
+                )
+            }
 
             put("dtcs", JSONArray().apply {
                 input.dtcCodes.take(8).forEach { put(it) }
@@ -195,13 +230,18 @@ object OfflineHealthGuard {
             return raw
         }
 
-        // Trim verbose reason flags if unusually long while keeping schema intact.
+        // Trim verbose reason flags and curve events if unusually long while keeping schema intact.
         root.put("guard", JSONObject().apply {
             put("status", status.name)
             put("flags", JSONArray().apply {
                 reasons.take(2).forEach { put(it.take(80)) }
             })
         })
+        val trimmed = root.toString()
+        if (trimmed.toByteArray(Charsets.UTF_8).size <= MAX_AI_SUMMARY_BYTES) {
+            return trimmed
+        }
+        root.optJSONObject("events")?.remove("idle_rpm_instability")
         return root.toString()
     }
 

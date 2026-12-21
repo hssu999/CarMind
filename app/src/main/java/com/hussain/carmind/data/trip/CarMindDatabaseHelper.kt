@@ -83,6 +83,10 @@ class CarMindDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 maf_gs REAL NOT NULL,
                 engine_load REAL NOT NULL,
                 fuel_economy_km_l REAL NOT NULL,
+                battery_voltage REAL NOT NULL DEFAULT 0.0,
+                intake_air_temp_c INTEGER NOT NULL DEFAULT 0,
+                throttle_pos REAL NOT NULL DEFAULT 0.0,
+                transmission_temp_c REAL,
                 FOREIGN KEY(trip_id) REFERENCES $TABLE_TRIPS(id) ON DELETE CASCADE
             )
             """.trimIndent()
@@ -97,6 +101,7 @@ class CarMindDatabaseHelper(context: Context) : SQLiteOpenHelper(
         createPhase55TripRouteTables(db)
         upgradeToV6(db)
         upgradeToV7(db)
+        upgradeToV8(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -118,6 +123,9 @@ class CarMindDatabaseHelper(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 7) {
             upgradeToV7(db)
+        }
+        if (oldVersion < 8) {
+            upgradeToV8(db)
         }
     }
 
@@ -412,9 +420,16 @@ class CarMindDatabaseHelper(context: Context) : SQLiteOpenHelper(
         ensureColumnExists(db, TABLE_CUSTOM_PIDS, "polling_tier", "TEXT NOT NULL DEFAULT 'AUTO'")
     }
 
+    private fun upgradeToV8(db: SQLiteDatabase) {
+        ensureColumnExists(db, TABLE_TRIP_SAMPLES, "battery_voltage", "REAL NOT NULL DEFAULT 0.0")
+        ensureColumnExists(db, TABLE_TRIP_SAMPLES, "intake_air_temp_c", "INTEGER NOT NULL DEFAULT 0")
+        ensureColumnExists(db, TABLE_TRIP_SAMPLES, "throttle_pos", "REAL NOT NULL DEFAULT 0.0")
+        ensureColumnExists(db, TABLE_TRIP_SAMPLES, "transmission_temp_c", "REAL")
+    }
+
     companion object {
         const val DATABASE_NAME = "carmind_trips.db"
-        const val DATABASE_VERSION = 7
+        const val DATABASE_VERSION = 8
         const val TABLE_TRIPS = "trips"
         const val TABLE_TRIP_SAMPLES = "trip_samples"
         const val TABLE_AI_REPORTS = "ai_reports"

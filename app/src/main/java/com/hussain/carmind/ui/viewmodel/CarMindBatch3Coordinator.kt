@@ -35,6 +35,8 @@ import com.hussain.carmind.domain.performance.LiveDynoState
 import com.hussain.carmind.domain.performance.VirtualDynoCalculator
 import com.hussain.carmind.domain.trip.LiveTripState
 import com.hussain.carmind.domain.trip.TripRecord
+import com.hussain.carmind.domain.trip.TripSample
+import com.hussain.carmind.domain.trip.TripTimelineAnalyzer
 import com.hussain.carmind.domain.vehicle.VehicleProfile
 import com.hussain.carmind.ui.common.CarBidi
 import com.hussain.carmind.ui.state.AiAdvisorTab
@@ -95,6 +97,7 @@ class CarMindBatch3Coordinator(
     private val guidedDiagnosticEngine: GuidedDiagnosticEngine?,
     private val virtualDynoRepository: VirtualDynoRepository?,
     private val fuelFillupRepository: FuelFillupRepository?,
+    private val loadTripSamples: (suspend (Long) -> List<TripSample>)? = null,
     private val emitNotice: (String) -> Unit,
     private val openAiAdvisorScreen: () -> Unit
 ) {
@@ -540,21 +543,36 @@ class CarMindBatch3Coordinator(
     }
 
     private fun openTripFollowUpChat(trip: TripRecord) {
-        val snapshot = """
-            بيانات الرحلة #${trip.id}:
-            المسافة: ${fmt1(trip.distanceKm)} كم | المدة: ${trip.durationSeconds / 60} دقيقة
-            اقتصاد الوقود: ${fmt1(trip.avgFuelEconomyKmPerL)} km/L | أقصى سرعة: ${trip.maxSpeedKmh} km/h | أقصى RPM: ${trip.maxRpm}
-            حرارة التبريد (متوسط/أقصى): ${fmt1(trip.avgCoolantC)}°C / ${trip.maxCoolantC}°C | هواء السحب IAT: ${fmt1(trip.avgIatC)}°C
-            تصحيح الوقود STFT/LTFT: ${fmt1(trip.avgStft)}% / ${fmt1(trip.avgLtft)}%
-            أكواد أعطال الرحلة: ${if (trip.dtcCodes.isEmpty()) "لا توجد" else trip.dtcCodes.joinToString("، ")}
-            تقييم الفحص الذاتي: ${trip.healthStatus.titleArabic}
-            ${trip.healthReasons.joinToString(" • ")}
-        """.trimIndent()
-        startNewChat(
-            title = "مناقشة رحلة ${fmt1(trip.distanceKm)} كم",
-            reportId = null,
-            contextJson = snapshot
-        )
+        scope.launch {
+            val samples = runCatching { loadTripSamples?.invoke(trip.id).orEmpty() }.getOrDefault(emptyList())
+            val timelineText = if (samples.isNotEmpty()) {
+                TripTimelineAnalyzer.formatTimelineTextSection(
+                    analysis = TripTimelineAnalyzer.analyze(samples),
+                    batteryLowThresholdV = preferencesFlow.value.batteryLowAlertThresholdV
+                )
+            } else {
+                TripTimelineAnalyzer.formatCompactEventsFallbackArabic(trip.aiSummaryJson).orEmpty()
+            }
+            val snapshot = buildString {
+                appendLine("بيانات الرحلة #${trip.id}:")
+                appendLine("المسافة: ${fmt1(trip.distanceKm)} كم | المدة: ${trip.durationSeconds / 60} دقيقة")
+                appendLine("اقتصاد الوقود: ${fmt1(trip.avgFuelEconomyKmPerL)} km/L | أقصى سرعة: ${trip.maxSpeedKmh} km/h | أقصى RPM: ${trip.maxRpm}")
+                appendLine("حرارة التبريد (متوسط/أقصى): ${fmt1(trip.avgCoolantC)}°C / ${trip.maxCoolantC}°C | هواء السحب IAT: ${fmt1(trip.avgIatC)}°C")
+                appendLine("تصحيح الوقود STFT/LTFT: ${fmt1(trip.avgStft)}% / ${fmt1(trip.avgLtft)}%")
+                appendLine("أكواد أعطال الرحلة: ${if (trip.dtcCodes.isEmpty()) "لا توجد" else trip.dtcCodes.joinToString("، ")}")
+                appendLine("تقييم الفحص الذاتي: ${trip.healthStatus.titleArabic}")
+                appendLine(trip.healthReasons.joinToString(" • "))
+                if (timelineText.isNotBlank()) {
+                    appendLine()
+                    appendLine(timelineText)
+                }
+            }.trim()
+            startNewChat(
+                title = "مناقشة رحلة ${fmt1(trip.distanceKm)} كم",
+                reportId = null,
+                contextJson = snapshot
+            )
+        }
     }
 
     private fun openEmergencyFollowUpChat(capture: EmergencyCaptureRecord, report: AiReportRecord?) {

@@ -9,6 +9,7 @@ import com.hussain.carmind.domain.trip.TripHealthInput
 import com.hussain.carmind.domain.trip.TripRecord
 import com.hussain.carmind.domain.trip.TripRoutePoint
 import com.hussain.carmind.domain.trip.TripSample
+import com.hussain.carmind.domain.trip.TripTimelineAnalyzer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -196,6 +197,17 @@ object MockTripsGenerator {
             val highLoadCount = (totalSamples * 0.15f).roundToInt().coerceAtLeast(1)
             val cruiseCount = (totalSamples - idleCount - highLoadCount).coerceAtLeast(1)
 
+            // Generate representative sample curve + Corniche GPS points (only within 30 days so >30d trips show realistic auto-prune behavior!)
+            val samples = if (t.daysAgo <= 29) {
+                buildSampleCurve(startMs = startMs, endMs = endMs, template = t, seed = idx)
+            } else {
+                emptyList()
+            }
+            val timelineAnalysis = if (samples.isNotEmpty()) {
+                TripTimelineAnalyzer.analyze(samples)
+            } else {
+                null
+            }
             val healthEval = OfflineHealthGuard.evaluate(
                 TripHealthInput(
                     durationSeconds = t.durationSec,
@@ -259,7 +271,10 @@ object MockTripsGenerator {
                         avgCoolantC = t.maxCoolantC.toFloat(),
                         maxCoolantC = t.maxCoolantC,
                         avgIatC = t.maxIatC.toFloat()
-                    )
+                    ),
+                    minRunningBatteryVoltage = t.minBattV,
+                    minCrankingBatteryVoltage = if (idx == 0 || idx == 6) 10.8f else 0f,
+                    timelineAnalysis = timelineAnalysis
                 )
             )
 
@@ -306,12 +321,6 @@ object MockTripsGenerator {
                 dtcCodes = t.dtcCodes
             )
 
-            // Generate representative sample curve + Corniche GPS points (only within 30 days so >30d trips show realistic auto-prune behavior!)
-            val samples = if (t.daysAgo <= 29) {
-                buildSampleCurve(startMs = startMs, endMs = endMs, template = t, seed = idx)
-            } else {
-                emptyList()
-            }
             val routePoints = if (t.daysAgo <= 29) {
                 KhobarCornicheRoute.generateSimulatedRoutePoints(
                     startMs = startMs,
@@ -354,21 +363,46 @@ object MockTripsGenerator {
             val ts = startMs + (spanMs * f).toLong()
             val envelope = sin(f * PI.toFloat()).coerceIn(0f, 1f)
             val wave = (sin((f * 7f + seed) * PI.toFloat()) * 0.22f + cos((f * 3f + seed) * PI.toFloat()) * 0.12f)
+            val isCrankingSample = (seed == 0 || seed == 6) && i == 0
             val speed = when {
-                i < 3 || i > pointCount - 3 -> 0
+                i < 4 || i > pointCount - 4 -> 0
                 else -> (template.avgSpeedKmh * 1.15f * envelope * (1f + wave))
                     .roundToInt()
                     .coerceIn(0, template.maxSpeedKmh)
             }
-            val rpm = if (speed == 0) {
-                (750 + (sin(i.toFloat()) * 35).roundToInt()).coerceIn(680, 900)
-            } else {
-                (900 + speed * 24 + (wave * 480).roundToInt()).coerceIn(900, template.maxRpm)
+            val rpm = when {
+                isCrankingSample -> 0
+                speed == 0 && seed == 6 -> {
+                    val swing = if (i % 2 == 0) 165 else -155
+                    (780 + swing).coerceIn(580, 990)
+                }
+                speed == 0 -> (750 + (sin(i.toFloat()) * 35).roundToInt()).coerceIn(680, 900)
+                else -> (900 + speed * 24 + (wave * 480).roundToInt()).coerceIn(900, template.maxRpm)
             }
             val coolant = (template.avgCoolantC - 4f + (f * (template.maxCoolantC - template.avgCoolantC + 4f)))
                 .roundToInt()
                 .coerceIn(72, template.maxCoolantC)
-            val maf = if (speed == 0) 3.1f else (template.avgMafGs * (0.65f + envelope * 0.65f)).coerceIn(3f, template.maxMafGs)
+            val iat = (template.avgIatC - 4f + (f * (template.maxIatC - template.avgIatC + 4f)))
+                .roundToInt()
+                .coerceIn(20, template.maxIatC)
+            val load = if (isCrankingSample) 0f else (template.avgLoad * (0.6f + envelope * 0.55f)).coerceIn(15f, template.maxLoad)
+            val throttle = when {
+                isCrankingSample -> 0f
+                speed == 0 -> 12.0f
+                else -> (12f + (load * 0.72f)).coerceIn(12f, 92f)
+            }
+            val batteryV = if (isCrankingSample) {
+                10.8f
+            } else {
+                FuelEconomyCalculator.roundToSingleDecimal(
+                    (template.minBattV + 0.1f + (sin((f * 5f + seed) * PI.toFloat()) * 0.18f))
+                        .coerceIn(template.minBattV, 14.3f)
+                )
+            }
+            val tft = FuelEconomyCalculator.roundToSingleDecimal(
+                (48f + (f * 44f) + (if (seed == 6) 8f else 0f)).coerceIn(40f, 108f)
+            )
+            val maf = if (isCrankingSample) 0f else if (speed == 0) 3.1f else (template.avgMafGs * (0.65f + envelope * 0.65f)).coerceIn(3f, template.maxMafGs)
             val econ = FuelEconomyCalculator.calculateKmPerLiter(speed, maf)
             TripSample(
                 timestampMs = ts,
@@ -378,8 +412,12 @@ object MockTripsGenerator {
                 stft = template.avgStft + (wave * 2.5f),
                 ltft = template.avgLtft,
                 mafGs = FuelEconomyCalculator.roundToTwoDecimals(maf),
-                engineLoad = (template.avgLoad * (0.6f + envelope * 0.55f)).coerceIn(15f, template.maxLoad),
-                fuelEconomyKmPerL = econ
+                engineLoad = load,
+                fuelEconomyKmPerL = econ,
+                batteryVoltage = batteryV,
+                intakeAirTempC = iat,
+                throttlePos = FuelEconomyCalculator.roundToSingleDecimal(throttle),
+                transmissionTempC = tft
             )
         }
     }

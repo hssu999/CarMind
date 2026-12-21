@@ -238,11 +238,13 @@ class AiSyncManager(
                         if (processedInBatch > 0) {
                             delay(REQUEST_COOLDOWN_MS)
                         }
+                        val samples = tripRepository.getTripSamples(trip.id)
                         val result = geminiApiClient.analyzeTrip(
                             apiKey = prefs.geminiApiKey,
                             modelId = prefs.geminiFastModel,
                             trip = trip,
-                            preferences = prefs
+                            preferences = prefs,
+                            samples = samples
                         )
                         val output = result.getOrElse { err ->
                             lastError = err.message ?: "تعذّر تحليل الرحلة تلقائياً."

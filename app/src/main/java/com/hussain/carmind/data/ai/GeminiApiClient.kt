@@ -11,6 +11,8 @@ import com.hussain.carmind.domain.model.VehicleTelemetry
 import com.hussain.carmind.domain.obd.DtcRecord
 import com.hussain.carmind.domain.trip.TripHealthStatus
 import com.hussain.carmind.domain.trip.TripRecord
+import com.hussain.carmind.domain.trip.TripSample
+import com.hussain.carmind.domain.trip.TripTimelineAnalyzer
 import com.hussain.carmind.domain.vehicle.VehicleProfile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -209,11 +211,13 @@ class GeminiApiClient(
         apiKey: String,
         modelId: String,
         trip: TripRecord,
-        preferences: CarMindPreferences
+        preferences: CarMindPreferences,
+        samples: List<TripSample> = emptyList()
     ): Result<GeminiDiagnosticOutput> = withContext(dispatcherProvider.io) {
         runCatching {
             val cleanModel = normalizeModelId(modelId, CarMindPreferences.DEFAULT_GEMINI_FAST_MODEL)
             val dateStr = formatDate(trip.startTimeMs)
+            val timeline = if (samples.isNotEmpty()) TripTimelineAnalyzer.analyze(samples) else null
             val payload = JSONObject().apply {
                 put("trip_date", dateStr)
                 put("vehicle", trip.vehicleName.ifBlank { preferences.vehicleName })
@@ -223,10 +227,21 @@ class GeminiApiClient(
                 put("safe_score", trip.safeScore)
                 put("eco_score", trip.ecoScore)
                 put("summary", runCatching { JSONObject(trip.aiSummaryJson) }.getOrElse { trip.aiSummaryJson })
+                timeline?.let {
+                    put(
+                        "timeline_context",
+                        TripTimelineAnalyzer.buildAiTimelineJson(
+                            analysis = it,
+                            batteryLowThresholdV = preferences.batteryLowAlertThresholdV
+                        )
+                    )
+                }
             }.toString()
 
             val prompt = """
-                حلّل هذه الرحلة المحددة من بيانات كمبيوتر السيارة (OBD2) التالية:
+                حلّل هذه الرحلة المحددة من بيانات كمبيوتر السيارة (OBD2) التالية.
+                افحص بدقة قسم `timeline_context` (إن وجد) بما يشمل `critical_events` و `sampled_curve`:
+                اربط أقصى حرارة تبريد وأسوأ STFT/LTFT وتذبذب دوران الخمول بالسرعة و RPM الفعليين، وميّز بصرامة بين هبوط جهد البطارية أثناء التوقف/سلف التشغيل (`RPM <= 500` أو `RPM == 0`) وبين هبوطه أثناء عمل المحرك والقيادة (`RPM > 500`).
                 $payload
             """.trimIndent()
 
@@ -457,6 +472,7 @@ class GeminiApiClient(
            • الأسباب المرجحة: (مرتبة من الأرجح للأقل مع الإشارة للقيم الفعلية)
            • خطورة الوضع والتصرف: (هل تستدعي التوقف فوراً وإطفاء المحرك أم متابعة القيادة بحذر؟)
            • خطوات فحص عملية غير مكلفة: (2 إلى 4 فحوصات بسيطة قبل استبدال قطع غالية)
+        4. قاعدة صارمة للبطارية والدينمو: ميّز دائماً بين هبوط جهد البطارية أثناء إطفاء المحرك أو سلف التشغيل (`RPM == 0` أو `RPM <= 500`، حيث يُعد الهبوط المؤقت إلى `9.8V–11.8V` طبيعياً بسبب سحب السلف) وبين الهبوط أثناء عمل المحرك والقيادة (`RPM > 500`). لا تُطلق إنذاراً كاذباً بضعف البطارية أو الدينمو إذا حدث الهبوط فقط أثناء التشغيل/السلف وكان جهد التشغيل أثناء القيادة (`RPM > 500`) سليماً (`>= 13.0V`).
     """.trimIndent()
 
     private fun parseDiagnosticOutput(

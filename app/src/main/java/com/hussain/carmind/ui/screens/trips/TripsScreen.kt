@@ -1,5 +1,8 @@
 package com.hussain.carmind.ui.screens.trips
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,8 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +100,7 @@ fun TripsScreen(
     embeddedInHub: Boolean = false
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val tripsState = uiState.tripsState
     var selectedFilter by rememberSaveable { mutableStateOf(TripTimeFilter.ALL) }
     var customStartMs by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -436,10 +442,38 @@ fun TripsScreen(
                 onAction(CarMindAction.SelectTripForDetail(null))
                 onAction(CarMindAction.DiscussTripInAiChat(detailTrip))
             },
+            onCopyReport = {
+                val reportText = AndroidShareHelper.formatSingleTripReport(
+                    trip = detailTrip,
+                    samples = tripsState.selectedTripSamples,
+                    aiReport = tripAiReport,
+                    batteryLowThresholdV = uiState.preferences.batteryLowAlertThresholdV
+                )
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("CarMind Trip Report", reportText))
+                onAction(CarMindAction.ShowNotice("تم نسخ تقرير الرحلة مع المنحنى الزمني إلى الحافظة."))
+            },
+            onExportCsv = {
+                if (tripsState.selectedTripSamples.isEmpty()) {
+                    onAction(CarMindAction.ShowNotice("لا توجد عينات خام محفوظة لتصدير ملف CSV."))
+                } else {
+                    coroutineScope.launch {
+                        AndroidShareHelper.exportTripCsvToShare(
+                            context = context,
+                            trip = detailTrip,
+                            samples = tripsState.selectedTripSamples
+                        ).onFailure { err ->
+                            onAction(CarMindAction.ShowNotice(err.message ?: "تعذّر تصدير ملف CSV للرحلة."))
+                        }
+                    }
+                }
+            },
             onShareTrip = {
                 val reportText = AndroidShareHelper.formatSingleTripReport(
                     trip = detailTrip,
-                    aiReport = tripAiReport
+                    samples = tripsState.selectedTripSamples,
+                    aiReport = tripAiReport,
+                    batteryLowThresholdV = uiState.preferences.batteryLowAlertThresholdV
                 )
                 AndroidShareHelper.shareText(
                     context = context,
@@ -845,6 +879,8 @@ private fun TripDetailDialog(
     onOpenMap: () -> Unit,
     onAiClick: () -> Unit,
     onDiscussInChat: () -> Unit,
+    onCopyReport: () -> Unit,
+    onExportCsv: () -> Unit,
     onShareTrip: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
@@ -1028,6 +1064,96 @@ private fun TripDetailDialog(
                                     .fillMaxWidth()
                                     .height(110.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // Export & Share Report + Full CSV Card
+            Surface(
+                color = CarColors.SurfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.4f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "تصدير ومشاركة التقرير والمنحنى",
+                            style = Typography.titleSmall,
+                            color = CarColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = when {
+                                isLoadingSamples -> "جاري التحميل..."
+                                samples.isNotEmpty() -> "${CarBidi.formatInt(samples.size)} عينة خام مسجلة"
+                                else -> "العينات الخام غير متوفرة"
+                            },
+                            style = Typography.labelSmall,
+                            color = if (samples.isNotEmpty()) CarColors.Emerald else CarColors.TextMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCopyReport,
+                            enabled = !isLoadingSamples,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.Cyan)
+                        ) {
+                            Icon(imageVector = CarMindIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("نسخ التقرير", style = Typography.labelLarge, maxLines = 1, softWrap = false)
+                        }
+
+                        OutlinedButton(
+                            onClick = onExportCsv,
+                            enabled = !isLoadingSamples && samples.isNotEmpty(),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (!isLoadingSamples && samples.isNotEmpty()) CarColors.Emerald.copy(alpha = 0.75f)
+                                else CarColors.BorderSubtle
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = CarColors.Emerald,
+                                disabledContentColor = CarColors.TextMuted
+                            )
+                        ) {
+                            Icon(imageVector = CarMindIcons.PdfDocument, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تصدير المنحنى الكامل (CSV)", style = Typography.labelLarge, maxLines = 1, softWrap = false)
+                        }
+
+                        OutlinedButton(
+                            onClick = onShareTrip,
+                            enabled = !isLoadingSamples,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CarColors.Border),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CarColors.TextPrimary)
+                        ) {
+                            Icon(imageVector = CarMindIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("مشاركة التقرير", style = Typography.labelLarge, maxLines = 1, softWrap = false)
                         }
                     }
                 }

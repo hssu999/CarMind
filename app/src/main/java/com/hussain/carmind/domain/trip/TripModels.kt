@@ -104,7 +104,11 @@ data class TripSample(
     val ltft: Float,
     val mafGs: Float,
     val engineLoad: Float,
-    val fuelEconomyKmPerL: Float
+    val fuelEconomyKmPerL: Float,
+    val batteryVoltage: Float = 0f,
+    val intakeAirTempC: Int = 0,
+    val throttlePos: Float = 0f,
+    val transmissionTempC: Float? = null
 )
 
 /**

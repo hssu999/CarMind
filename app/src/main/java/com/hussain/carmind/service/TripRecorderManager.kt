@@ -5,6 +5,7 @@ import com.hussain.carmind.data.alerts.ConditionalAlertEngine
 import com.hussain.carmind.data.audio.CriticalVoiceAlertManager
 import com.hussain.carmind.data.gps.GpsTripTracker
 import com.hussain.carmind.data.gps.KhobarCornicheRoute
+import com.hussain.carmind.data.obd.CustomPidRepository
 import com.hussain.carmind.data.obd.FuelEconomyCalculator
 import com.hussain.carmind.data.preferences.CarMindPreferences
 import com.hussain.carmind.data.preferences.ObdEngineMode
@@ -25,6 +26,7 @@ import com.hussain.carmind.domain.trip.TripRecorderPhase
 import com.hussain.carmind.domain.trip.TripRouteEventType
 import com.hussain.carmind.domain.trip.TripRoutePoint
 import com.hussain.carmind.domain.trip.TripSample
+import com.hussain.carmind.domain.trip.TripTimelineAnalyzer
 import com.hussain.carmind.ui.state.TelemetryAnalytics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,6 +74,7 @@ class TripRecorderManager(
     private val dispatcherProvider: DispatcherProvider,
     private val gpsTripTracker: GpsTripTracker? = null,
     private val conditionalAlertEngine: ConditionalAlertEngine? = null,
+    private val customPidRepository: CustomPidRepository? = null,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val onPriorityTripSaved: (() -> Unit)? = null
 ) {
@@ -87,6 +90,9 @@ class TripRecorderManager(
     @Volatile
     private var observedDtcCodes: List<String> = emptyList()
 
+    @Volatile
+    private var activeTftSensorIds: Set<String> = emptySet()
+
     private val preferencesFlow: StateFlow<CarMindPreferences> =
         userPreferencesRepository.preferences.stateIn(
             scope = scope,
@@ -98,11 +104,27 @@ class TripRecorderManager(
     private var activeSession: TripSessionAccumulator? = null
     private var lastLiveSampleTs: Long = -1L
     private var engineOffZeroSinceMs: Long = 0L
+    private var recentPreStartCrankingVoltage: Float = 0f
+    private var recentPreStartCrankingTsMs: Long = 0L
     private var started = false
 
     fun start() {
         if (started) return
         started = true
+
+        if (customPidRepository != null) {
+            scope.launch {
+                vehicleRepository.activeVehicle
+                    .map { it.id }
+                    .distinctUntilChanged()
+                    .flatMapLatest { vehicleId ->
+                        customPidRepository.observePidsForVehicle(vehicleId)
+                    }
+                    .collect { pids ->
+                        activeTftSensorIds = TripTimelineAnalyzer.resolveTftSensorIds(pids)
+                    }
+            }
+        }
 
         val activeEngineFlow: Flow<ObdEngine> = preferencesFlow
             .map { it.engineMode }
@@ -206,6 +228,11 @@ class TripRecorderManager(
             }
 
             val isEngineRunning = telemetry.rpm > START_RPM_THRESHOLD || telemetry.speed > 0
+            val effectiveVoltage = resolveEffectiveBatteryVoltage(telemetry)
+            if (telemetry.rpm <= TripTimelineAnalyzer.RUNNING_RPM_THRESHOLD && effectiveVoltage in 4.0f..17.0f) {
+                recentPreStartCrankingVoltage = effectiveVoltage
+                recentPreStartCrankingTsMs = nowMs
+            }
 
             val existing = activeSession
             if (existing == null) {
@@ -218,6 +245,38 @@ class TripRecorderManager(
                         vehicleId = activeVehicle.id,
                         vehicleName = activeVehicle.name.ifBlank { preferences.vehicleName }
                     )
+                    if (recentPreStartCrankingVoltage in 4.0f..17.0f &&
+                        (nowMs - recentPreStartCrankingTsMs) in 0L..15_000L
+                    ) {
+                        created.minCrankingBatteryV = recentPreStartCrankingVoltage
+                        if (created.minBatteryV <= 0f || recentPreStartCrankingVoltage < created.minBatteryV) {
+                            created.minBatteryV = recentPreStartCrankingVoltage
+                        }
+                        if (recentPreStartCrankingVoltage < 12.2f) {
+                            created.samples.add(
+                                TripSample(
+                                    timestampMs = recentPreStartCrankingTsMs,
+                                    speedKmh = 0,
+                                    rpm = 0,
+                                    coolantC = telemetry.coolantTemp,
+                                    stft = telemetry.stft,
+                                    ltft = telemetry.ltft,
+                                    mafGs = 0f,
+                                    engineLoad = 0f,
+                                    fuelEconomyKmPerL = 0f,
+                                    batteryVoltage = recentPreStartCrankingVoltage,
+                                    intakeAirTempC = telemetry.intakeAirTemp,
+                                    throttlePos = telemetry.throttlePosition,
+                                    transmissionTempC = TripTimelineAnalyzer.extractTftFromTelemetry(
+                                        telemetry = telemetry,
+                                        tftSensorIds = activeTftSensorIds
+                                    )
+                                )
+                            )
+                        }
+                        recentPreStartCrankingVoltage = 0f
+                        recentPreStartCrankingTsMs = 0L
+                    }
                     observedDtcCodes.forEach { created.dtcCodes.add(it) }
                     activeSession = created
                     lastLiveSampleTs = telemetry.timestampMillis
@@ -465,9 +524,19 @@ class TripRecorderManager(
         session.ltftSum += telemetry.ltft
         if (abs(telemetry.stft) > session.maxAbsStft) session.maxAbsStft = abs(telemetry.stft)
         if (abs(telemetry.ltft) > session.maxAbsLtft) session.maxAbsLtft = abs(telemetry.ltft)
-        if (telemetry.batteryVoltage in 4.0f..17.0f) {
-            if (session.minBatteryV <= 0f || telemetry.batteryVoltage < session.minBatteryV) {
-                session.minBatteryV = telemetry.batteryVoltage
+        val effectiveBatteryV = resolveEffectiveBatteryVoltage(telemetry)
+        if (effectiveBatteryV in 4.0f..20.0f) {
+            if (session.minBatteryV <= 0f || effectiveBatteryV < session.minBatteryV) {
+                session.minBatteryV = effectiveBatteryV
+            }
+            if (telemetry.rpm > TripTimelineAnalyzer.RUNNING_RPM_THRESHOLD) {
+                if (session.minRunningBatteryV <= 0f || effectiveBatteryV < session.minRunningBatteryV) {
+                    session.minRunningBatteryV = effectiveBatteryV
+                }
+            } else {
+                if (session.minCrankingBatteryV <= 0f || effectiveBatteryV < session.minCrankingBatteryV) {
+                    session.minCrankingBatteryV = effectiveBatteryV
+                }
             }
         }
         if (telemetry.speed >= 4 && effectiveEconKmL > 0f && effectiveEconKmL > session.maxFuelEconomyKmPerL) {
@@ -505,7 +574,14 @@ class TripRecorderManager(
                     ltft = telemetry.ltft,
                     mafGs = derived.effectiveMafGramsPerSec,
                     engineLoad = telemetry.engineLoad,
-                    fuelEconomyKmPerL = effectiveEconKmL
+                    fuelEconomyKmPerL = effectiveEconKmL,
+                    batteryVoltage = effectiveBatteryV,
+                    intakeAirTempC = telemetry.intakeAirTemp,
+                    throttlePos = telemetry.throttlePosition,
+                    transmissionTempC = TripTimelineAnalyzer.extractTftFromTelemetry(
+                        telemetry = telemetry,
+                        tftSensorIds = activeTftSensorIds
+                    )
                 )
             )
         }
@@ -549,7 +625,8 @@ class TripRecorderManager(
     ): TripHealthStatus {
         val dtcActive = observedDtcCodes.isNotEmpty() || session.dtcCodes.isNotEmpty()
         val coolantCritical = session.maxCoolantC >= preferences.coolantAlertThresholdC
-        val batteryCritical = session.minBatteryV > 4.0f && session.minBatteryV < preferences.batteryLowAlertThresholdV
+        val batteryCritical = session.minRunningBatteryV > 4.0f &&
+            session.minRunningBatteryV < preferences.batteryLowAlertThresholdV
         val trimDanger = session.maxAbsStft >= 15f || session.maxAbsLtft >= 14f
         if (dtcActive || coolantCritical || batteryCritical || trimDanger) {
             return TripHealthStatus.WARNING
@@ -613,6 +690,7 @@ class TripRecorderManager(
 
         observedDtcCodes.forEach { session.dtcCodes.add(it) }
         val dtcList = session.dtcCodes.toList()
+        val timelineAnalysis = TripTimelineAnalyzer.analyze(session.samples)
         val healthEval = OfflineHealthGuard.evaluate(
             TripHealthInput(
                 durationSeconds = durationSec,
@@ -640,7 +718,11 @@ class TripRecorderManager(
                 idleStats = session.idleRegime.toSummary(),
                 cruiseStats = session.cruiseRegime.toSummary(),
                 highLoadStats = session.highLoadRegime.toSummary(),
-                coolantCriticalThresholdC = preferences.coolantAlertThresholdC
+                coolantCriticalThresholdC = preferences.coolantAlertThresholdC,
+                minRunningBatteryVoltage = session.minRunningBatteryV,
+                minCrankingBatteryVoltage = session.minCrankingBatteryV,
+                batteryLowThresholdV = preferences.batteryLowAlertThresholdV,
+                timelineAnalysis = timelineAnalysis
             )
         )
 
@@ -820,6 +902,8 @@ class TripRecorderManager(
         var maxAbsStft: Float = 0f
         var maxAbsLtft: Float = 0f
         var minBatteryV: Float = 0f
+        var minRunningBatteryV: Float = 0f
+        var minCrankingBatteryV: Float = 0f
         var maxFuelEconomyKmPerL: Float = 0f
 
         val dtcCodes = LinkedHashSet<String>()
@@ -889,6 +973,12 @@ class TripRecorderManager(
                 )
             }
         }
+    }
+
+    private fun resolveEffectiveBatteryVoltage(telemetry: VehicleTelemetry): Float = when {
+        telemetry.batteryVoltage in 4.0f..20.0f -> telemetry.batteryVoltage
+        telemetry.controlModuleVoltage in 4.0f..20.0f -> telemetry.controlModuleVoltage
+        else -> 0f
     }
 
     companion object {

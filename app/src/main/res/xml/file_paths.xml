@@ -6,4 +6,10 @@
     <cache-path
         name="cache_updates"
         path="updates/" />
+    <cache-path
+        name="cache_exports"
+        path="exports/" />
+    <cache-path
+        name="cache_shared"
+        path="shared/" />
 </paths>

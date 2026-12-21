@@ -110,7 +110,8 @@ class SqliteTripRepository(
             val out = ArrayList<TripSample>(128)
             db.rawQuery(
                 """
-                SELECT id, trip_id, timestamp_ms, speed_kmh, rpm, coolant_c, stft, ltft, maf_gs, engine_load, fuel_economy_km_l
+                SELECT id, trip_id, timestamp_ms, speed_kmh, rpm, coolant_c, stft, ltft, maf_gs, engine_load, fuel_economy_km_l,
+                       battery_voltage, intake_air_temp_c, throttle_pos, transmission_temp_c
                 FROM ${CarMindDatabaseHelper.TABLE_TRIP_SAMPLES}
                 WHERE trip_id = ?
                 ORDER BY timestamp_ms ASC
@@ -419,6 +420,14 @@ class SqliteTripRepository(
         put("maf_gs", mafGs)
         put("engine_load", engineLoad)
         put("fuel_economy_km_l", fuelEconomyKmPerL)
+        put("battery_voltage", batteryVoltage)
+        put("intake_air_temp_c", intakeAirTempC)
+        put("throttle_pos", throttlePos)
+        if (transmissionTempC != null) {
+            put("transmission_temp_c", transmissionTempC)
+        } else {
+            putNull("transmission_temp_c")
+        }
     }
 
     private fun TripRoutePoint.toContentValues(tripId: Long): ContentValues = ContentValues().apply {
@@ -490,7 +499,19 @@ class SqliteTripRepository(
         ltft = getFloat(getColumnIndexOrThrow("ltft")),
         mafGs = getFloat(getColumnIndexOrThrow("maf_gs")),
         engineLoad = getFloat(getColumnIndexOrThrow("engine_load")),
-        fuelEconomyKmPerL = getFloat(getColumnIndexOrThrow("fuel_economy_km_l"))
+        fuelEconomyKmPerL = getFloat(getColumnIndexOrThrow("fuel_economy_km_l")),
+        batteryVoltage = getColumnIndex("battery_voltage").let { idx ->
+            if (idx >= 0 && !isNull(idx)) getFloat(idx) else 0f
+        },
+        intakeAirTempC = getColumnIndex("intake_air_temp_c").let { idx ->
+            if (idx >= 0 && !isNull(idx)) getInt(idx) else 0
+        },
+        throttlePos = getColumnIndex("throttle_pos").let { idx ->
+            if (idx >= 0 && !isNull(idx)) getFloat(idx) else 0f
+        },
+        transmissionTempC = getColumnIndex("transmission_temp_c").let { idx ->
+            if (idx >= 0 && !isNull(idx)) getFloat(idx) else null
+        }
     )
 
     private fun Cursor.toTripRoutePoint(): TripRoutePoint = TripRoutePoint(

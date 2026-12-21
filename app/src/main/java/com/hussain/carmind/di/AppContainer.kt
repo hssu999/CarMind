@@ -258,6 +258,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             dispatcherProvider = dispatcherProvider,
             gpsTripTracker = gpsTripTracker,
             conditionalAlertEngine = conditionalAlertEngine,
+            customPidRepository = customPidRepository,
             onPriorityTripSaved = { aiSyncManager.triggerAutoSyncIfEligible() }
         )
     }
