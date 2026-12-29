@@ -58,14 +58,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -957,6 +960,100 @@ fun Modifier.carSurfaceTexture(
 }
 
 /**
+ * Applies a clean optical italic skew centered vertically so bundled single-weight TTFs
+ * show an unmistakably clear Italic toggle on every Android device.
+ */
+fun Modifier.syntheticItalicSlant(
+    isItalic: Boolean,
+    inherentlyItalic: Boolean = false
+): Modifier = if (!isItalic) {
+    this
+} else {
+    this.drawWithContent {
+        val cy = size.height * 0.5f
+        val skewX = if (inherentlyItalic) -0.12f else -0.22f
+        val canvas = drawContext.canvas.nativeCanvas
+        canvas.save()
+        canvas.translate(0f, cy)
+        canvas.skew(skewX, 0f)
+        canvas.translate(0f, -cy)
+        drawContent()
+        canvas.restore()
+    }
+}
+
+/**
+ * Renders gauge text (value, unit, or title) with unmistakably visible Bold (optical faux-stroke
+ * on single-weight bundled TTFs) and Italic (optical skew) toggles.
+ */
+@Composable
+fun StyledGaugeText(
+    text: String,
+    color: Color,
+    style: TextStyle,
+    isBold: Boolean,
+    isItalic: Boolean,
+    isBundledSingleWeight: Boolean,
+    inherentlyItalic: Boolean = false,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+    softWrap: Boolean = false
+) {
+    val density = LocalDensity.current
+    val effectiveStyle = if (!isBundledSingleWeight && isItalic) {
+        style.copy(fontStyle = FontStyle.Italic)
+    } else {
+        style.copy(fontStyle = FontStyle.Normal)
+    }
+    val slantPadModifier = if (isItalic) modifier.padding(horizontal = 2.dp) else modifier
+    val useFauxBold = isBold && isBundledSingleWeight
+    if (useFauxBold) {
+        val strokeWidthPx = remember(style.fontSize, density) {
+            with(density) { (style.fontSize.toPx() * 0.058f).coerceIn(1.2f, 4.8f) }
+        }
+        Box(
+            modifier = slantPadModifier.syntheticItalicSlant(
+                isItalic = isItalic,
+                inherentlyItalic = inherentlyItalic
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = color,
+                style = effectiveStyle.copy(
+                    drawStyle = Stroke(
+                        width = strokeWidthPx,
+                        join = StrokeJoin.Round
+                    )
+                ),
+                maxLines = maxLines,
+                softWrap = softWrap
+            )
+            Text(
+                text = text,
+                color = color,
+                style = effectiveStyle,
+                maxLines = maxLines,
+                softWrap = softWrap
+            )
+        }
+    } else {
+        Text(
+            text = text,
+            color = color,
+            style = effectiveStyle,
+            maxLines = maxLines,
+            softWrap = softWrap,
+            modifier = slantPadModifier.syntheticItalicSlant(
+                isItalic = isItalic && isBundledSingleWeight,
+                inherentlyItalic = inherentlyItalic
+            )
+        )
+    }
+}
+
+/**
  * Renders single-line Arabic labels dynamically shrinking before wrapping or eliding (`...`).
  */
 @Composable
@@ -966,7 +1063,10 @@ fun AutoFitSingleLineText(
     baseStyle: TextStyle,
     modifier: Modifier = Modifier,
     minFontSizeSp: Float = 8.5f,
-    alignment: Alignment = Alignment.Center
+    alignment: Alignment = Alignment.Center,
+    isBold: Boolean = (baseStyle.fontWeight ?: FontWeight.Normal) >= FontWeight.Bold,
+    isItalic: Boolean = baseStyle.fontStyle == FontStyle.Italic,
+    isBundledSingleWeight: Boolean = false
 ) {
     val measurer: TextMeasurer = rememberTextMeasurer()
     BoxWithConstraints(
@@ -976,7 +1076,7 @@ fun AutoFitSingleLineText(
         val density = LocalDensity.current
         val maxWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(16f) }
         val startSp = baseStyle.fontSize.value.takeIf { it.isFinite() && it > 0f } ?: 13f
-        val fittedSp = remember(text, startSp, minFontSizeSp, maxWidthPx.roundToInt(), baseStyle.fontWeight) {
+        val fittedSp = remember(text, startSp, minFontSizeSp, maxWidthPx.roundToInt(), baseStyle.fontWeight, isBold, isItalic) {
             var candidate = startSp
             while (candidate > minFontSizeSp) {
                 val measured = measurer.measure(
@@ -990,10 +1090,13 @@ fun AutoFitSingleLineText(
             }
             candidate.coerceAtLeast(minFontSizeSp)
         }
-        Text(
+        StyledGaugeText(
             text = text,
             color = color,
             style = baseStyle.copy(fontSize = fittedSp.sp, lineHeight = (fittedSp * 1.12f).sp),
+            isBold = isBold,
+            isItalic = isItalic,
+            isBundledSingleWeight = isBundledSingleWeight,
             maxLines = 1,
             softWrap = false
         )
@@ -1023,7 +1126,10 @@ fun AutoFitNumericReadout(
     modifier: Modifier = Modifier,
     maxScaleMultiplier: Float = 1.6f,
     minFontSizeSp: Float = 13f,
-    fillWidthMode: Boolean = false
+    fillWidthMode: Boolean = false,
+    isBold: Boolean = (baseStyle.fontWeight ?: FontWeight.Normal) >= FontWeight.Bold,
+    isItalic: Boolean = baseStyle.fontStyle == FontStyle.Italic,
+    contentAlignment: Alignment = Alignment.Center
 ) {
     val cleanText = remember(text) { stripBidiIsolates(text) }
     val is7SegText = remember(cleanText) { isSevenSegmentRepresentable(cleanText) }
@@ -1036,15 +1142,17 @@ fun AutoFitNumericReadout(
             else -> CarMindFonts.numberFontFamily(numberFontStyle)
         }
     }
-    val effectiveItalic = if (CarMindFonts.isInherentlyItalic(numberFontStyle)) {
-        FontStyle.Normal
-    } else {
-        baseStyle.fontStyle
-    }
     val effectiveFeatures = if (numberFontStyle == NumberFontStyle.DIGITAL_7_SEGMENT && is7SegText) {
         null
     } else {
         "tnum"
+    }
+    val inherentlyItalic = remember(numberFontStyle, is7SegText) {
+        if (numberFontStyle == NumberFontStyle.DIGITAL_7_SEGMENT && !is7SegText) {
+            false
+        } else {
+            CarMindFonts.isInherentlyItalic(numberFontStyle)
+        }
     }
     val displayScale = LocalCarDisplayScale.current.coerceIn(1.0f, 1.24f)
     val measurer: TextMeasurer = rememberTextMeasurer()
@@ -1057,11 +1165,12 @@ fun AutoFitNumericReadout(
     val safeMinSp = minOf(minFontSizeSp, 9.5f)
     BoxWithConstraints(
         modifier = modifier,
-        contentAlignment = Alignment.Center
+        contentAlignment = contentAlignment
     ) {
         val density = LocalDensity.current
         val maxW = with(density) { maxWidth.toPx().coerceAtLeast(24f) }
         val maxH = with(density) { maxHeight.toPx().coerceAtLeast(18f) }
+        val italicFactor = if (isItalic) 0.88f else 0.94f
         val shapeKey = remember(cleanText) {
             buildString(cleanText.length) {
                 for (ch in cleanText) {
@@ -1084,17 +1193,17 @@ fun AutoFitNumericReadout(
             minOf((baseSp * maxScaleMultiplier * displayScale), heightCapSp, 76f)
                 .coerceAtLeast(safeMinSp)
         }
-        val measureBaseStyle = remember(baseStyle, effectiveFontFamily, effectiveItalic, effectiveFeatures, tightLineHeightStyle) {
+        val measureBaseStyle = remember(baseStyle, effectiveFontFamily, effectiveFeatures, tightLineHeightStyle) {
             baseStyle.copy(
                 fontFamily = effectiveFontFamily,
-                fontStyle = effectiveItalic,
+                fontStyle = FontStyle.Normal,
                 fontFeatureSettings = effectiveFeatures,
                 textDirection = if (is7SegText) TextDirection.Ltr else TextDirection.ContentOrRtl,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 lineHeightStyle = tightLineHeightStyle
             )
         }
-        val fittedSp = remember(shapeKey, ceilingSp, safeMinSp, maxW.roundToInt(), maxH.roundToInt(), measureBaseStyle) {
+        val fittedSp = remember(shapeKey, ceilingSp, safeMinSp, maxW.roundToInt(), maxH.roundToInt(), measureBaseStyle, isBold, isItalic) {
             var candidate = ceilingSp
             while (candidate > safeMinSp) {
                 val measured = measurer.measure(
@@ -1106,19 +1215,23 @@ fun AutoFitNumericReadout(
                     maxLines = 1,
                     softWrap = false
                 )
-                if (measured.size.width <= maxW * 0.94f && measured.size.height <= maxH * 0.92f) break
+                if (measured.size.width <= maxW * italicFactor && measured.size.height <= maxH * 0.92f) break
                 candidate -= 1.0f
             }
             candidate.coerceAtLeast(safeMinSp)
         }
         val renderContent = @Composable {
-            Text(
+            StyledGaugeText(
                 text = if (is7SegText) cleanText else text,
                 color = color,
                 style = measureBaseStyle.copy(
                     fontSize = fittedSp.sp,
                     lineHeight = (fittedSp * 1.02f).sp
                 ),
+                isBold = isBold,
+                isItalic = isItalic,
+                isBundledSingleWeight = true,
+                inherentlyItalic = inherentlyItalic,
                 maxLines = 1,
                 softWrap = false
             )

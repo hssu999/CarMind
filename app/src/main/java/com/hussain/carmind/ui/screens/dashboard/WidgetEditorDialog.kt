@@ -149,176 +149,315 @@ fun AdvancedWidgetEditorDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = CarColors.Background,
-                border = BorderStroke(1.dp, CarColors.Border)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Editor Top Header
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(CarColors.Surface)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "محرر العنصر المتقدم",
-                                style = Typography.titleLarge,
-                                color = CarColors.TextPrimary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = SensorCatalog.findMetadata(draft.sensorId)?.titleArabic ?: draft.sensorId,
-                                style = Typography.bodyMedium,
-                                color = CarColors.Cyan,
-                                maxLines = 1
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (onOpenFormatPainter != null) {
-                                        onOpenFormatPainter(draft)
-                                    } else {
-                                        showCopyStyleDialog = true
-                                    }
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = CarMindIcons.Copy,
-                                    contentDescription = null,
-                                    tint = CarColors.Cyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("نسخ التنسيق", style = Typography.labelMedium, color = CarColors.Cyan, maxLines = 1, softWrap = false)
-                            }
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text("إلغاء", style = Typography.labelMedium, maxLines = 1, softWrap = false)
-                            }
-                            Button(
-                                onClick = { onSave(draft) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CarColors.Cyan,
-                                    contentColor = CarColors.OnAccent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = CarMindIcons.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("حفظ", style = Typography.labelLarge, maxLines = 1, softWrap = false)
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isCompactHeight = maxHeight < 460.dp
+                val isWideSplit = maxWidth >= 600.dp
+                val dialogHPadding = if (isCompactHeight) 6.dp else 10.dp
+                val dialogVPadding = if (isCompactHeight) 6.dp else 14.dp
+                val sensorDisplayName = SensorCatalog.findMetadata(draft.sensorId)?.titleArabic ?: draft.sensorId
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = dialogHPadding, vertical = dialogVPadding),
+                    shape = RoundedCornerShape(if (isCompactHeight) 16.dp else 22.dp),
+                    color = CarColors.Background,
+                    border = BorderStroke(1.dp, CarColors.Border)
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Editor Top Header: 2-row on narrow/portrait, compact 1-row on landscape/wide
+                        val onCopyAction = {
+                            if (onOpenFormatPainter != null) {
+                                onOpenFormatPainter(draft)
+                            } else {
+                                showCopyStyleDialog = true
                             }
                         }
-                    }
-
-                    HorizontalDivider(color = CarColors.BorderSubtle)
-
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        val isWideSplit = maxWidth >= 760.dp
-
                         if (isWideSplit) {
-                            // Landscape / Head Unit: Enlarged Sticky Preview on start side + scrollable tabs on end side
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                StickyPreviewPanel(
-                                    widget = draft,
-                                    rawValue = previewRawValue,
-                                    stats = previewStats,
-                                    rawHistory = previewHistory,
-                                    isConnected = previewConnected,
-                                    useSimulatedValue = useSimulatedPreviewValue,
-                                    simulatedValue = simulatedBaseValue,
-                                    isWideSplit = true,
-                                    onToggleSimulated = { useSimulatedPreviewValue = it },
-                                    onSimulatedValueChange = { simulatedBaseValue = it },
-                                    modifier = Modifier
-                                        .weight(0.40f)
-                                        .widthIn(min = 310.dp, max = 430.dp)
-                                        .fillMaxHeight()
-                                        .background(CarColors.Surface.copy(alpha = 0.65f))
-                                        .padding(14.dp)
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(CarColors.BorderSubtle)
-                                )
-
-                                EditorTabsAndContent(
-                                    draft = draft,
-                                    activeTab = activeTab,
-                                    onSelectTab = { activeTab = it },
-                                    onUpdateDraft = { draft = it },
-                                    onOpenSensorPicker = { showSensorPicker = true },
-                                    onResetStats = { onResetStats(draft.id) },
-                                    onPreviewTone = onPreviewTone,
-                                    modifier = Modifier
-                                        .weight(0.60f)
-                                        .fillMaxHeight()
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(CarColors.Surface)
+                                    .padding(
+                                        horizontal = 14.dp,
+                                        vertical = if (isCompactHeight) 6.dp else 10.dp
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "محرر العداد",
+                                        style = if (isCompactHeight) Typography.titleMedium else Typography.titleLarge,
+                                        color = CarColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = sensorDisplayName,
+                                        style = if (isCompactHeight) Typography.labelMedium else Typography.bodyMedium,
+                                        color = CarColors.Cyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onCopyAction,
+                                        modifier = Modifier.heightIn(min = if (isCompactHeight) 40.dp else 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = CarMindIcons.Copy,
+                                            contentDescription = null,
+                                            tint = CarColors.Cyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "نسخ التنسيق",
+                                            style = Typography.labelMedium,
+                                            color = CarColors.Cyan,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier.heightIn(min = if (isCompactHeight) 40.dp else 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "إلغاء",
+                                            style = Typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onSave(draft) },
+                                        modifier = Modifier.heightIn(min = if (isCompactHeight) 40.dp else 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CarColors.Cyan,
+                                            contentColor = CarColors.OnAccent
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = CarMindIcons.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "حفظ",
+                                            style = Typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         } else {
-                            // Portrait Phone: Enlarged sticky live preview pinned at top + scrollable tabs below
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                StickyPreviewPanel(
-                                    widget = draft,
-                                    rawValue = previewRawValue,
-                                    stats = previewStats,
-                                    rawHistory = previewHistory,
-                                    isConnected = previewConnected,
-                                    useSimulatedValue = useSimulatedPreviewValue,
-                                    simulatedValue = simulatedBaseValue,
-                                    isWideSplit = false,
-                                    onToggleSimulated = { useSimulatedPreviewValue = it },
-                                    onSimulatedValueChange = { simulatedBaseValue = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(CarColors.Surface.copy(alpha = 0.65f))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(CarColors.Surface)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "محرر العداد",
+                                        style = Typography.titleLarge,
+                                        color = CarColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = sensorDisplayName,
+                                        style = Typography.bodyMedium,
+                                        color = CarColors.Cyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onCopyAction,
+                                        modifier = Modifier
+                                            .weight(1.25f)
+                                            .heightIn(min = 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f)),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = CarMindIcons.Copy,
+                                            contentDescription = null,
+                                            tint = CarColors.Cyan,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "نسخ التنسيق",
+                                            style = Typography.labelMedium,
+                                            color = CarColors.Cyan,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .heightIn(min = 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "إلغاء",
+                                            style = Typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onSave(draft) },
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .heightIn(min = 44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CarColors.Cyan,
+                                            contentColor = CarColors.OnAccent
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = CarMindIcons.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "حفظ",
+                                            style = Typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-                                HorizontalDivider(color = CarColors.BorderSubtle)
+                        HorizontalDivider(color = CarColors.BorderSubtle)
 
-                                EditorTabsAndContent(
-                                    draft = draft,
-                                    activeTab = activeTab,
-                                    onSelectTab = { activeTab = it },
-                                    onUpdateDraft = { draft = it },
-                                    onOpenSensorPicker = { showSensorPicker = true },
-                                    onResetStats = { onResetStats(draft.id) },
-                                    onPreviewTone = onPreviewTone,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            val bodyMaxWidth = maxWidth
+                            val bodyMaxHeight = maxHeight
+
+                            if (isWideSplit) {
+                                val maxAllowedPane = (bodyMaxWidth * 0.45f).coerceAtLeast(140.dp)
+                                val minAllowedPane = minOf(220.dp, maxAllowedPane)
+                                val upperAllowedPane = maxOf(minAllowedPane, minOf(390.dp, maxAllowedPane))
+                                val previewPaneWidth = (bodyMaxWidth * 0.38f).coerceIn(minAllowedPane, upperAllowedPane)
+
+                                // Landscape / Head Unit: Sticky Preview on start side + scrollable tabs on end side
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    StickyPreviewPanel(
+                                        widget = draft,
+                                        rawValue = previewRawValue,
+                                        stats = previewStats,
+                                        rawHistory = previewHistory,
+                                        isConnected = previewConnected,
+                                        useSimulatedValue = useSimulatedPreviewValue,
+                                        simulatedValue = simulatedBaseValue,
+                                        isWideSplit = true,
+                                        isCompactHeight = isCompactHeight,
+                                        portraitPreviewMaxHeight = bodyMaxHeight,
+                                        onToggleSimulated = { useSimulatedPreviewValue = it },
+                                        onSimulatedValueChange = { simulatedBaseValue = it },
+                                        modifier = Modifier
+                                            .width(previewPaneWidth)
+                                            .fillMaxHeight()
+                                            .background(CarColors.Surface.copy(alpha = 0.65f))
+                                            .padding(if (isCompactHeight) 8.dp else 14.dp)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .background(CarColors.BorderSubtle)
+                                    )
+
+                                    EditorTabsAndContent(
+                                        draft = draft,
+                                        activeTab = activeTab,
+                                        onSelectTab = { activeTab = it },
+                                        onUpdateDraft = { draft = it },
+                                        onOpenSensorPicker = { showSensorPicker = true },
+                                        onResetStats = { onResetStats(draft.id) },
+                                        onPreviewTone = onPreviewTone,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            } else {
+                                val portraitCapHeight = (bodyMaxHeight * 0.36f).coerceAtLeast(110.dp)
+                                // Portrait Phone: Enlarged sticky live preview pinned at top + scrollable tabs below
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    StickyPreviewPanel(
+                                        widget = draft,
+                                        rawValue = previewRawValue,
+                                        stats = previewStats,
+                                        rawHistory = previewHistory,
+                                        isConnected = previewConnected,
+                                        useSimulatedValue = useSimulatedPreviewValue,
+                                        simulatedValue = simulatedBaseValue,
+                                        isWideSplit = false,
+                                        isCompactHeight = isCompactHeight,
+                                        portraitPreviewMaxHeight = minOf(210.dp, portraitCapHeight),
+                                        onToggleSimulated = { useSimulatedPreviewValue = it },
+                                        onSimulatedValueChange = { simulatedBaseValue = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(CarColors.Surface.copy(alpha = 0.65f))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    )
+
+                                    HorizontalDivider(color = CarColors.BorderSubtle)
+
+                                    EditorTabsAndContent(
+                                        draft = draft,
+                                        activeTab = activeTab,
+                                        onSelectTab = { activeTab = it },
+                                        onUpdateDraft = { draft = it },
+                                        onOpenSensorPicker = { showSensorPicker = true },
+                                        onResetStats = { onResetStats(draft.id) },
+                                        onPreviewTone = onPreviewTone,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -385,16 +524,18 @@ private fun StickyPreviewPanel(
     useSimulatedValue: Boolean,
     simulatedValue: Float,
     isWideSplit: Boolean,
+    isCompactHeight: Boolean,
+    portraitPreviewMaxHeight: androidx.compose.ui.unit.Dp,
     onToggleSimulated: (Boolean) -> Unit,
     onSimulatedValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val min = widget.style.minValue
-    val max = widget.style.maxValue.let { if (it <= min) min + 100f else it }
+    val safeMin = if (widget.style.minValue.isFinite()) widget.style.minValue else 0f
+    val safeMax = widget.style.maxValue.takeIf { it.isFinite() && it > safeMin } ?: (safeMin + 100f)
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -404,9 +545,13 @@ private fun StickyPreviewPanel(
         ) {
             Text(
                 text = "معاينة حية مباشرة",
-                style = Typography.labelLarge,
-                color = CarColors.TextSecondary
+                style = if (isCompactHeight) Typography.labelMedium else Typography.labelLarge,
+                color = CarColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            Spacer(modifier = Modifier.width(6.dp))
             Surface(
                 onClick = { onToggleSimulated(!useSimulatedValue) },
                 shape = RoundedCornerShape(8.dp),
@@ -420,6 +565,8 @@ private fun StickyPreviewPanel(
                     text = if (useSimulatedValue) "تجربة يدوية" else "قراءة حية",
                     style = Typography.labelSmall,
                     color = if (useSimulatedValue) CarColors.Amber else CarColors.Cyan,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -432,21 +579,31 @@ private fun StickyPreviewPanel(
         } else {
             Modifier
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(portraitPreviewMaxHeight.coerceAtLeast(110.dp))
         }
         BoxWithConstraints(
             modifier = previewBoxModifier,
             contentAlignment = Alignment.Center
         ) {
             val isWideSpan = widget.normalizedColSpan == 2
-            val heightScale = widget.style.cardHeightScale.coerceIn(0.75f, 1.35f)
+            val heightScale = widget.style.cardHeightScale.takeIf { it.isFinite() }?.coerceIn(0.75f, 1.35f) ?: 1f
+            val availW = maxWidth.coerceAtLeast(1.dp)
+            val availH = maxHeight.coerceAtLeast(1.dp)
             val cardModifier = if (isWideSpan) {
-                val w = (maxWidth * 0.96f).coerceAtLeast(180.dp)
-                val h = minOf(maxHeight * 0.88f, w * 0.56f * heightScale).coerceAtLeast(128.dp)
+                val maxW = (availW * 0.96f).coerceAtLeast(1.dp)
+                val w = maxW
+                val maxH = (availH * 0.92f).coerceAtLeast(1.dp)
+                val minH = minOf(84.dp, maxH)
+                val h = minOf(maxH, w * 0.56f * heightScale).coerceIn(minH, maxH)
                 Modifier.width(w).height(h)
             } else {
-                val side = minOf(maxWidth * 0.94f, maxHeight * 0.92f).coerceAtLeast(140.dp)
-                val h = (side * heightScale).coerceIn(136.dp, maxHeight * 0.96f)
+                val maxW = (availW * 0.96f).coerceAtLeast(1.dp)
+                val maxH = (availH * 0.96f).coerceAtLeast(1.dp)
+                val maxSide = minOf(maxW, maxH).coerceAtLeast(1.dp)
+                val minSide = minOf(80.dp, maxSide)
+                val side = minOf(availW * 0.94f, availH * 0.92f).coerceIn(minSide, maxSide)
+                val minH = minOf(80.dp, maxH)
+                val h = (side * heightScale).coerceIn(minH, maxH)
                 Modifier.width(side).height(h)
             }
             DashboardWidgetCard(
@@ -470,12 +627,14 @@ private fun StickyPreviewPanel(
                 Text(
                     text = "اختبار:",
                     style = Typography.labelSmall,
-                    color = CarColors.TextSecondary
+                    color = CarColors.TextSecondary,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Slider(
-                    value = simulatedValue.coerceIn(min, max),
+                    value = simulatedValue.takeIf { it.isFinite() }?.coerceIn(safeMin, safeMax) ?: safeMin,
                     onValueChange = onSimulatedValueChange,
-                    valueRange = min..max,
+                    valueRange = safeMin..safeMax,
                     colors = SliderDefaults.colors(
                         thumbColor = CarColors.Amber,
                         activeTrackColor = CarColors.Amber,
@@ -487,10 +646,12 @@ private fun StickyPreviewPanel(
                     text = SensorCatalog.formatCalibratedValue(
                         simulatedValue,
                         widget.style.decimalPlaces,
-                        min < 0f
+                        safeMin < 0f
                     ),
                     style = CarTypography.NumericSmall,
-                    color = CarColors.Amber
+                    color = CarColors.Amber,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -1913,10 +2074,11 @@ private fun TextElementStyleEditorCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded },
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1926,12 +2088,20 @@ private fun TextElementStyleEditorCard(
                             .clip(CircleShape)
                             .background(previewColor)
                     )
-                    Text(sectionTitle, style = Typography.titleMedium, color = CarColors.TextPrimary)
+                    Text(
+                        text = sectionTitle,
+                        style = Typography.titleMedium,
+                        color = CarColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Text(
-                    text = "${elementStyle.fontSizeSp.roundToInt()}sp • ${elementStyle.placement.titleArabic}",
+                    text = "${CarBidi.isolateLtr("${elementStyle.fontSizeSp.roundToInt()}sp")} • ${elementStyle.placement.titleArabic}",
                     style = Typography.labelMedium,
-                    color = CarColors.Cyan
+                    color = CarColors.Cyan,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 

@@ -195,8 +195,17 @@ fun DashboardScreen(
     var swapSourceWidgetId by remember { mutableStateOf<String?>(null) }
 
     var quickEditTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
+    var pendingEditorTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
     var actionMenuTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
     var editorTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
+
+    LaunchedEffect(quickEditTarget, pendingEditorTarget) {
+        if (quickEditTarget == null && pendingEditorTarget != null) {
+            kotlinx.coroutines.yield()
+            editorTarget = pendingEditorTarget
+            pendingEditorTarget = null
+        }
+    }
     var sensorChangeTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
     var displayStyleTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
     var renameTarget by remember { mutableStateOf<Pair<String, WidgetConfig>?>(null) }
@@ -239,6 +248,7 @@ fun DashboardScreen(
     }
 
     val isEditingOverlayOpen = editorTarget != null ||
+        pendingEditorTarget != null ||
         quickEditTarget != null ||
         showGlobalSettings ||
         actionMenuTarget != null ||
@@ -582,7 +592,7 @@ fun DashboardScreen(
                 },
                 onOpenAdvancedEditor = { updated ->
                     quickEditTarget = null
-                    editorTarget = pageId to updated
+                    pendingEditorTarget = pageId to updated
                 },
                 onOpenFormatPainter = { updated ->
                     onAction(CarMindAction.UpdateDashboardWidget(pageId, updated))

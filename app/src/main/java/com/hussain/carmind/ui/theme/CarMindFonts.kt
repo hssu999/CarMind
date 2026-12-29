@@ -15,10 +15,11 @@ import com.hussain.carmind.domain.dashboard.TitleFontStyle
 object CarMindFonts {
 
     val NumBoldModern: FontFamily = FontFamily(
+        Font(R.font.num_bold_modern, weight = FontWeight.Normal, style = FontStyle.Normal),
+        Font(R.font.num_bold_modern, weight = FontWeight.SemiBold, style = FontStyle.Normal),
         Font(R.font.num_bold_modern, weight = FontWeight.Bold, style = FontStyle.Normal),
         Font(R.font.num_bold_modern, weight = FontWeight.ExtraBold, style = FontStyle.Normal),
-        Font(R.font.num_bold_modern, weight = FontWeight.Black, style = FontStyle.Normal),
-        Font(R.font.num_bold_modern, weight = FontWeight.SemiBold, style = FontStyle.Normal)
+        Font(R.font.num_bold_modern, weight = FontWeight.Black, style = FontStyle.Normal)
     )
 
     // Bundled TTF is already genuinely slanted (Barlow Condensed ExtraBold Italic).
@@ -40,17 +41,19 @@ object CarMindFonts {
     )
 
     val NumCrispMono: FontFamily = FontFamily(
+        Font(R.font.num_crisp_mono, weight = FontWeight.Normal, style = FontStyle.Normal),
+        Font(R.font.num_crisp_mono, weight = FontWeight.SemiBold, style = FontStyle.Normal),
         Font(R.font.num_crisp_mono, weight = FontWeight.Bold, style = FontStyle.Normal),
         Font(R.font.num_crisp_mono, weight = FontWeight.ExtraBold, style = FontStyle.Normal),
-        Font(R.font.num_crisp_mono, weight = FontWeight.SemiBold, style = FontStyle.Normal),
         Font(R.font.num_crisp_mono, weight = FontWeight.Black, style = FontStyle.Normal)
     )
 
     val NumOrbitronHud: FontFamily = FontFamily(
+        Font(R.font.num_orbitron_bold, weight = FontWeight.Normal, style = FontStyle.Normal),
+        Font(R.font.num_orbitron_bold, weight = FontWeight.SemiBold, style = FontStyle.Normal),
         Font(R.font.num_orbitron_bold, weight = FontWeight.Bold, style = FontStyle.Normal),
         Font(R.font.num_orbitron_bold, weight = FontWeight.ExtraBold, style = FontStyle.Normal),
-        Font(R.font.num_orbitron_bold, weight = FontWeight.Black, style = FontStyle.Normal),
-        Font(R.font.num_orbitron_bold, weight = FontWeight.SemiBold, style = FontStyle.Normal)
+        Font(R.font.num_orbitron_bold, weight = FontWeight.Black, style = FontStyle.Normal)
     )
 
     val ArCairo: FontFamily = FontFamily(
@@ -111,4 +114,11 @@ object CarMindFonts {
      */
     fun isInherentlyItalic(style: NumberFontStyle): Boolean =
         style == NumberFontStyle.RACING_ITALIC || style == NumberFontStyle.DIGITAL_7_SEGMENT
+
+    /**
+     * Returns true when [style] resolves to a bundled single-weight TTF that needs
+     * optical faux-bold / italic slant for clearly visible toggles.
+     */
+    fun isBundledSingleWeightTitle(style: TitleFontStyle): Boolean =
+        style != TitleFontStyle.SYSTEM_DEFAULT
 }

@@ -115,6 +115,14 @@ fun WidgetQuickEditBottomSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val containerHeightDp = with(density) { windowInfo.containerSize.height.toDp() }
+            val isShortHeight = containerHeightDp > 0.dp && containerHeightDp < 480.dp
+            val previewWidth = if (isShortHeight) 132.dp else 156.dp
+            val previewHeight = if (isShortHeight) 100.dp else 132.dp
+            val maxScrollHeight = if (isShortHeight) 260.dp else 430.dp
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -125,7 +133,7 @@ fun WidgetQuickEditBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
+                        .padding(bottom = if (isShortHeight) 6.dp else 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -140,8 +148,8 @@ fun WidgetQuickEditBottomSheet(
                         surfaceTexture = surfaceTexture,
                         vehicleSpeedKmh = if (draft.sensorId == SensorCatalog.ID_SPEED) rawValue?.roundToInt() else 60,
                         modifier = Modifier
-                            .width(156.dp)
-                            .height(132.dp)
+                            .width(previewWidth)
+                            .height(previewHeight)
                     )
 
                     Column(
@@ -216,7 +224,7 @@ fun WidgetQuickEditBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = 430.dp)
+                        .heightIn(max = maxScrollHeight)
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)

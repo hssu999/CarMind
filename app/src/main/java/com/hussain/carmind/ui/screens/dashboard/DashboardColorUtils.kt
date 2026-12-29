@@ -262,23 +262,18 @@ fun TextElementStyle.toComposeTextStyle(
     val weight = if (isNumeric) {
         when {
             sunlightBoost -> FontWeight.Black
-            numberFontStyle == NumberFontStyle.RACING_ITALIC -> FontWeight.ExtraBold
-            numberFontStyle == NumberFontStyle.DIGITAL_7_SEGMENT -> FontWeight.Bold
             isBold -> FontWeight.ExtraBold
-            else -> FontWeight.SemiBold
+            else -> FontWeight.Normal
         }
     } else {
         when {
             isBold || sunlightBoost -> FontWeight.Bold
-            else -> FontWeight.Medium
+            else -> FontWeight.Normal
         }
     }
-    // Avoid synthetic double-slant on TTFs that are already genuinely italic (Barlow Italic / DSEG7 Italic).
-    val styleItalic = if (isNumeric) {
-        if (CarMindFonts.isInherentlyItalic(numberFontStyle)) false else isItalic
-    } else {
-        isItalic
-    }
+    // For bundled TTFs, synthetic skew in Modifier.syntheticItalicSlant provides consistent slant
+    // without double-skewing; keep native FontStyle.Italic only for system sans-serif titles.
+    val styleItalic = !isNumeric && titleFontStyle == TitleFontStyle.SYSTEM_DEFAULT && isItalic
     return TextStyle(
         fontFamily = fontFamily,
         fontSize = sizeSp.sp,
@@ -355,31 +350,60 @@ fun resolveFullWidgetColors(
     }
 
     val basePrimary = if (hasCustomCardColor) {
-        CarThemeCatalog.computeAutoTextColor(baseBgStart)
-    } else {
-        resolveWidgetPrimaryTextColor(style.valueStyle.colorHex, baseBgStart, palette).let { candidate ->
-            if (CarThemeCatalog.contrastRatio(candidate, baseBgStart) < 4.2f) {
-                CarThemeCatalog.computeAutoTextColor(baseBgStart)
+        val normPrimary = normalizeHexInputOrNull(style.valueStyle.colorHex)
+        val isExplicitPrimary = normPrimary != null && normPrimary !in STOCK_PRIMARY_TEXT_HEXES
+        if (isExplicitPrimary) {
+            val parsed = parseHexColorOrDefault(normPrimary, palette.textPrimary)
+            if (CarThemeCatalog.contrastRatio(parsed, baseBgStart) >= 2.2f) {
+                parsed
             } else {
-                candidate
+                CarThemeCatalog.computeAutoTextColor(baseBgStart)
             }
+        } else {
+            CarThemeCatalog.computeAutoTextColor(baseBgStart)
         }
+    } else {
+        resolveWidgetPrimaryTextColor(style.valueStyle.colorHex, baseBgStart, palette)
     }
 
     val baseSecondary = if (hasCustomCardColor) {
-        CarThemeCatalog.blendColors(baseBgStart, basePrimary, 0.80f)
+        val normSecondary = normalizeHexInputOrNull(style.titleStyle.colorHex)
+        val isExplicitSecondary = normSecondary != null && normSecondary !in STOCK_SECONDARY_TEXT_HEXES
+        if (isExplicitSecondary) {
+            val parsed = parseHexColorOrDefault(normSecondary, palette.textSecondary)
+            if (CarThemeCatalog.contrastRatio(parsed, baseBgStart) >= 2.0f) {
+                parsed
+            } else {
+                CarThemeCatalog.blendColors(baseBgStart, CarThemeCatalog.computeAutoTextColor(baseBgStart), 0.80f)
+            }
+        } else {
+            CarThemeCatalog.blendColors(baseBgStart, CarThemeCatalog.computeAutoTextColor(baseBgStart), 0.80f)
+        }
     } else {
         resolveWidgetSecondaryTextColor(style.titleStyle.colorHex, baseBgStart, palette)
     }
 
     val baseAccent = resolveWidgetAccentColor(style.gaugeAccentColorHex, baseBgStart, palette)
     val baseTrack = if (hasCustomCardColor) {
-        CarThemeCatalog.blendColors(baseBgStart, basePrimary, 0.16f)
+        CarThemeCatalog.blendColors(baseBgStart, CarThemeCatalog.computeAutoTextColor(baseBgStart), 0.16f)
     } else {
         resolveWidgetTrackColor(style.gaugeTrackColorHex, palette)
     }
     val baseUnit = if (hasCustomCardColor) {
-        if (CarThemeCatalog.contrastRatio(baseAccent, baseBgStart) >= 2.8f) baseAccent else basePrimary
+        val normUnit = normalizeHexInputOrNull(style.unitStyle.colorHex)
+        val isExplicitUnit = normUnit != null &&
+            normUnit !in STOCK_ACCENT_HEXES &&
+            normUnit !in STOCK_SECONDARY_TEXT_HEXES
+        if (isExplicitUnit) {
+            val parsed = parseHexColorOrDefault(normUnit, palette.primaryAccent)
+            if (CarThemeCatalog.contrastRatio(parsed, baseBgStart) >= 2.0f) {
+                parsed
+            } else {
+                CarThemeCatalog.computeAutoTextColor(baseBgStart)
+            }
+        } else {
+            if (CarThemeCatalog.contrastRatio(baseAccent, baseBgStart) >= 2.8f) baseAccent else basePrimary
+        }
     } else {
         resolveWidgetUnitColor(style.unitStyle.colorHex, baseBgStart, palette)
     }
@@ -529,7 +553,7 @@ private val STOCK_TRACK_HEXES = setOf(
     "#1D2632", "#242C37", "#253140", "#1E293B"
 )
 private val STOCK_PRIMARY_TEXT_HEXES = setOf(
-    "#E6EDF3", "#F0F6FC", "#FFFFFF", "#F8FAFC"
+    "#E6EDF3", "#FFFFFF", "#F8FAFC"
 )
 private val STOCK_SECONDARY_TEXT_HEXES = setOf(
     "#9BA8B7", "#9BA3B0", "#CBD5E1", "#94A3B8"
@@ -648,11 +672,11 @@ fun resolveWidgetPrimaryTextColor(
     cardBg: Color,
     palette: CarMindColorPalette
 ): Color {
-    if (palette.isSunlightBoost || palette.isSportMode) return palette.textPrimary
+    if (palette.isSunlightBoost) return palette.textPrimary
     val norm = normalizeHexInputOrNull(rawHex.orEmpty())
     if (norm == null || norm in STOCK_PRIMARY_TEXT_HEXES) return palette.textPrimary
     val parsed = parseHexColorOrDefault(norm, palette.textPrimary)
-    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 3.2f) {
+    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 2.2f) {
         CarThemeCatalog.computeAutoTextColor(cardBg)
     } else {
         parsed
@@ -664,11 +688,11 @@ fun resolveWidgetSecondaryTextColor(
     cardBg: Color,
     palette: CarMindColorPalette
 ): Color {
-    if (palette.isSunlightBoost || palette.isSportMode) return palette.textSecondary
+    if (palette.isSunlightBoost) return palette.textSecondary
     val norm = normalizeHexInputOrNull(rawHex.orEmpty())
     if (norm == null || norm in STOCK_SECONDARY_TEXT_HEXES) return palette.textSecondary
     val parsed = parseHexColorOrDefault(norm, palette.textSecondary)
-    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 2.8f) {
+    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 2.0f) {
         CarThemeCatalog.blendColors(cardBg, CarThemeCatalog.computeAutoTextColor(cardBg), 0.80f)
     } else {
         parsed
@@ -680,13 +704,13 @@ fun resolveWidgetUnitColor(
     cardBg: Color,
     palette: CarMindColorPalette
 ): Color {
-    if (palette.isSunlightBoost || palette.isSportMode) return palette.primaryAccent
+    if (palette.isSunlightBoost) return palette.primaryAccent
     val norm = normalizeHexInputOrNull(rawHex.orEmpty())
     if (norm == null || norm in STOCK_ACCENT_HEXES || norm in STOCK_SECONDARY_TEXT_HEXES) {
         return palette.primaryAccent
     }
     val parsed = parseHexColorOrDefault(norm, palette.primaryAccent)
-    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 2.6f) {
+    return if (CarThemeCatalog.contrastRatio(parsed, cardBg) < 2.0f) {
         palette.primaryAccent
     } else {
         parsed

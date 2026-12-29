@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,12 +54,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hussain.carmind.domain.dashboard.GaugePointerStyle
@@ -77,6 +80,7 @@ import com.hussain.carmind.ui.common.CarMindIcons
 import com.hussain.carmind.ui.state.SensorCatalog
 import com.hussain.carmind.ui.state.TelemetrySeverity
 import com.hussain.carmind.ui.theme.CarColors
+import com.hussain.carmind.ui.theme.CarMindFonts
 import com.hussain.carmind.ui.theme.CarThemeCatalog
 import com.hussain.carmind.ui.theme.CarTypography
 import com.hussain.carmind.ui.theme.LocalAdapterStandby
@@ -346,6 +350,14 @@ fun DashboardWidgetCard(
                 isAlertFilled = renderColors.isAlertFilled || (style.displayStyle == WidgetDisplayStyle.STATUS_PILL && isConnected && isSupported && !isStandby)
             )
 
+            WidgetTopReadoutBand(
+                valueText = valueText,
+                unit = resolvedUnit,
+                style = style,
+                valueColor = renderColors.primaryText,
+                unitColor = renderColors.unitText
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -604,6 +616,9 @@ private fun WidgetTopBand(
                     TextPlacement.TOP -> Alignment.Center
                     else -> Alignment.CenterStart
                 },
+                isBold = style.titleStyle.isBold,
+                isItalic = style.titleStyle.isItalic,
+                isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
                 modifier = Modifier.weight(1f)
             )
         } else {
@@ -687,6 +702,99 @@ private fun WidgetTopBand(
 }
 
 @Composable
+private fun WidgetTopReadoutBand(
+    valueText: String,
+    unit: String,
+    style: WidgetStyle,
+    valueColor: Color,
+    unitColor: Color
+) {
+    val showValueTop = style.valueStyle.placement == TextPlacement.TOP
+    val showUnitTop = unit.isNotBlank() && style.unitStyle.placement == TextPlacement.TOP && !isValueInGaugeBody(style)
+    if (!showValueTop && !showUnitTop) return
+
+    val showUnitBesideTopValue = showValueTop && unit.isNotBlank() &&
+        style.unitStyle.placement != TextPlacement.HIDDEN &&
+        style.unitStyle.placement != TextPlacement.BOTTOM
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showValueTop) {
+            if (showUnitBesideTopValue && style.unitStyle.placement == TextPlacement.START) {
+                StyledGaugeText(
+                    text = CarBidi.isolateLtr(unit),
+                    color = unitColor,
+                    style = style.unitStyle.toComposeTextStyle(
+                        isNumeric = false,
+                        titleFontStyle = style.titleFontStyle
+                    ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                    isBold = style.unitStyle.isBold,
+                    isItalic = style.unitStyle.isItalic,
+                    isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+            StyledGaugeText(
+                text = stripBidiIsolates(valueText),
+                color = valueColor,
+                style = style.valueStyle.toComposeTextStyle(
+                    isNumeric = true,
+                    numberFontStyle = style.numberFontStyle
+                ).copy(fontSize = style.valueStyle.fontSizeSp.safeCoerceIn(10f, 22f).sp),
+                isBold = style.valueStyle.isBold,
+                isItalic = style.valueStyle.isItalic,
+                isBundledSingleWeight = true,
+                inherentlyItalic = CarMindFonts.isInherentlyItalic(style.numberFontStyle),
+                maxLines = 1,
+                softWrap = false
+            )
+            if (showUnitBesideTopValue && style.unitStyle.placement != TextPlacement.START) {
+                Spacer(modifier = Modifier.width(5.dp))
+                StyledGaugeText(
+                    text = CarBidi.isolateLtr(unit),
+                    color = unitColor,
+                    style = style.unitStyle.toComposeTextStyle(
+                        isNumeric = false,
+                        titleFontStyle = style.titleFontStyle
+                    ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                    isBold = style.unitStyle.isBold,
+                    isItalic = style.unitStyle.isItalic,
+                    isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else if (showUnitTop) {
+            StyledGaugeText(
+                text = CarBidi.isolateLtr(unit),
+                color = unitColor,
+                style = style.unitStyle.toComposeTextStyle(
+                    isNumeric = false,
+                    titleFontStyle = style.titleFontStyle
+                ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                isBold = style.unitStyle.isBold,
+                isItalic = style.unitStyle.isItalic,
+                isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+private fun isValueInGaugeBody(style: WidgetStyle): Boolean =
+    style.valueStyle.placement == TextPlacement.CENTER ||
+        style.valueStyle.placement == TextPlacement.START ||
+        style.valueStyle.placement == TextPlacement.END
+
+@Composable
 private fun WidgetBottomBand(
     title: String,
     valueText: String,
@@ -698,9 +806,13 @@ private fun WidgetBottomBand(
 ) {
     val showTitleBottom = style.titleStyle.placement == TextPlacement.BOTTOM
     val showValueBottom = style.valueStyle.placement == TextPlacement.BOTTOM
-    val showUnitBottom = style.unitStyle.placement == TextPlacement.BOTTOM &&
-        unit.isNotBlank() &&
-        style.displayStyle == WidgetDisplayStyle.EMPTY_SPACE
+    val showUnitBottom = unit.isNotBlank() &&
+        !isValueInGaugeBody(style) &&
+        style.unitStyle.placement == TextPlacement.BOTTOM
+    val showUnitInlineWithBottomValue = showValueBottom && unit.isNotBlank() &&
+        style.unitStyle.placement != TextPlacement.HIDDEN &&
+        style.unitStyle.placement != TextPlacement.TOP &&
+        !showUnitBottom
 
     if (!showTitleBottom && !showValueBottom && !showUnitBottom) return
 
@@ -718,37 +830,235 @@ private fun WidgetBottomBand(
                     titleFontStyle = style.titleFontStyle
                 ),
                 minFontSizeSp = 8.5f,
+                isBold = style.titleStyle.isBold,
+                isItalic = style.titleStyle.isItalic,
+                isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
                 modifier = Modifier.weight(1f, fill = false)
             )
         }
         if (showValueBottom) {
             if (showTitleBottom) Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = valueText,
+            if (showUnitInlineWithBottomValue && style.unitStyle.placement == TextPlacement.START) {
+                StyledGaugeText(
+                    text = CarBidi.isolateLtr(unit),
+                    color = unitColor,
+                    style = style.unitStyle.toComposeTextStyle(
+                        isNumeric = false,
+                        titleFontStyle = style.titleFontStyle
+                    ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                    isBold = style.unitStyle.isBold,
+                    isItalic = style.unitStyle.isItalic,
+                    isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            StyledGaugeText(
+                text = stripBidiIsolates(valueText),
+                color = valueColor,
                 style = style.valueStyle.toComposeTextStyle(
                     isNumeric = true,
                     numberFontStyle = style.numberFontStyle
-                ).copy(fontSize = style.valueStyle.fontSizeSp.coerceAtMost(20f).sp),
-                color = valueColor,
+                ).copy(fontSize = style.valueStyle.fontSizeSp.safeCoerceIn(10f, 22f).sp),
+                isBold = style.valueStyle.isBold,
+                isItalic = style.valueStyle.isItalic,
+                isBundledSingleWeight = true,
+                inherentlyItalic = CarMindFonts.isInherentlyItalic(style.numberFontStyle),
                 maxLines = 1,
                 softWrap = false
             )
+            if (showUnitInlineWithBottomValue && style.unitStyle.placement != TextPlacement.START) {
+                Spacer(modifier = Modifier.width(4.dp))
+                StyledGaugeText(
+                    text = CarBidi.isolateLtr(unit),
+                    color = unitColor,
+                    style = style.unitStyle.toComposeTextStyle(
+                        isNumeric = false,
+                        titleFontStyle = style.titleFontStyle
+                    ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                    isBold = style.unitStyle.isBold,
+                    isItalic = style.unitStyle.isItalic,
+                    isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
         if (showUnitBottom) {
             if (showTitleBottom || showValueBottom) Spacer(modifier = Modifier.width(4.dp))
-            Text(
+            StyledGaugeText(
                 text = CarBidi.isolateLtr(unit),
+                color = unitColor,
                 style = style.unitStyle.toComposeTextStyle(
                     isNumeric = false,
                     titleFontStyle = style.titleFontStyle
-                ),
-                color = unitColor,
+                ).copy(fontSize = style.unitStyle.fontSizeSp.safeCoerceIn(8f, 16f).sp),
+                isBold = style.unitStyle.isBold,
+                isItalic = style.unitStyle.isItalic,
+                isBundledSingleWeight = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle),
                 maxLines = 1,
                 softWrap = false
             )
         }
     }
 }
+
+/**
+ * Shared single-source-of-truth readout composable honoring `valueStyle` and `unitStyle`
+ * (`isBold`, `isItalic`, `placement`, `colorHex`, `fontSizeSp`) inside every gauge body.
+ */
+@Composable
+private fun GaugeValueAndUnitReadout(
+    style: WidgetStyle,
+    valueText: String,
+    unit: String,
+    valueColor: Color,
+    unitColor: Color,
+    maxScaleMultiplier: Float = 1.35f,
+    minFontSizeSp: Float = 12f,
+    fillWidthMode: Boolean = false,
+    unitSizeMultiplier: Float = 1.0f,
+    unitMaxFontSizeSp: Float? = null,
+    defaultUnitHorizontal: Boolean = false,
+    leadingUnitDecor: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val showValueInBody = isValueInGaugeBody(style)
+    val unitPlacement = style.unitStyle.placement
+    val showUnitInBody = unit.isNotBlank() && unitPlacement != TextPlacement.HIDDEN && (
+        showValueInBody ||
+            (unitPlacement != TextPlacement.TOP && unitPlacement != TextPlacement.BOTTOM &&
+                style.valueStyle.placement != TextPlacement.TOP && style.valueStyle.placement != TextPlacement.BOTTOM)
+        )
+    if (!showValueInBody && !showUnitInBody) return
+
+    val valueAlignment = when (style.valueStyle.placement) {
+        TextPlacement.START -> Alignment.CenterStart
+        TextPlacement.END -> Alignment.CenterEnd
+        else -> Alignment.Center
+    }
+    val colHAlign = when (style.valueStyle.placement) {
+        TextPlacement.START -> Alignment.Start
+        TextPlacement.END -> Alignment.End
+        else -> Alignment.CenterHorizontally
+    }
+    val resolvedUnitSp = (style.unitStyle.fontSizeSp * unitSizeMultiplier)
+        .let { if (unitMaxFontSizeSp != null) it.coerceAtMost(unitMaxFontSizeSp) else it }
+        .coerceAtLeast(8.0f)
+    val unitBundled = CarMindFonts.isBundledSingleWeightTitle(style.titleFontStyle)
+    val unitStyleCompose = style.unitStyle.toComposeTextStyle(
+        isNumeric = false,
+        titleFontStyle = style.titleFontStyle
+    ).copy(fontSize = resolvedUnitSp.sp)
+
+    val renderUnit: @Composable () -> Unit = {
+        StyledGaugeText(
+            text = CarBidi.isolateLtr(unit),
+            color = unitColor,
+            style = unitStyleCompose,
+            isBold = style.unitStyle.isBold,
+            isItalic = style.unitStyle.isItalic,
+            isBundledSingleWeight = unitBundled,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+
+    val renderValue: @Composable (Modifier) -> Unit = { m ->
+        AutoFitNumericReadout(
+            text = valueText,
+            color = valueColor,
+            baseStyle = style.valueStyle.toComposeTextStyle(
+                isNumeric = true,
+                numberFontStyle = style.numberFontStyle
+            ),
+            numberFontStyle = style.numberFontStyle,
+            maxScaleMultiplier = maxScaleMultiplier,
+            minFontSizeSp = minFontSizeSp,
+            fillWidthMode = fillWidthMode,
+            isBold = style.valueStyle.isBold,
+            isItalic = style.valueStyle.isItalic,
+            contentAlignment = valueAlignment,
+            modifier = m
+        )
+    }
+
+    if (!showValueInBody) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            renderUnit()
+        }
+        return
+    }
+
+    if (!showUnitInBody) {
+        Box(modifier = modifier, contentAlignment = valueAlignment) {
+            renderValue(Modifier.fillMaxSize())
+        }
+        return
+    }
+
+    val useHorizontal = when (unitPlacement) {
+        TextPlacement.START, TextPlacement.END -> true
+        TextPlacement.TOP, TextPlacement.BOTTOM -> false
+        TextPlacement.CENTER -> defaultUnitHorizontal
+        TextPlacement.HIDDEN -> false
+    }
+
+    if (useHorizontal) {
+        val hArr = when (style.valueStyle.placement) {
+            TextPlacement.START -> Arrangement.Start
+            TextPlacement.END -> Arrangement.End
+            else -> Arrangement.Center
+        }
+        Row(
+            modifier = modifier,
+            horizontalArrangement = hArr,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (unitPlacement == TextPlacement.START) {
+                renderUnit()
+                Spacer(modifier = Modifier.width(5.dp))
+                renderValue(Modifier.weight(1f, fill = false).fillMaxHeight())
+            } else {
+                renderValue(Modifier.weight(1f, fill = false).fillMaxHeight())
+                Spacer(modifier = Modifier.width(5.dp))
+                renderUnit()
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier,
+            horizontalAlignment = colHAlign,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (unitPlacement == TextPlacement.TOP) {
+                renderUnit()
+                renderValue(Modifier.fillMaxWidth().weight(1f))
+            } else {
+                renderValue(Modifier.fillMaxWidth().weight(1f))
+                if (leadingUnitDecor != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        leadingUnitDecor()
+                        Spacer(modifier = Modifier.width(10.dp))
+                        renderUnit()
+                    }
+                } else {
+                    renderUnit()
+                }
+            }
+        }
+    }
+}
+
+private fun Float.safeCoerceIn(minVal: Float, maxVal: Float): Float =
+    if (!this.isFinite()) minVal
+    else if (maxVal <= minVal) maxVal
+    else this.coerceIn(minVal, maxVal)
 
 @Composable
 private fun WidgetStatsFooterRow(
@@ -992,7 +1302,6 @@ private fun ClassicDialBody(
     ) {
         val maxFit = minOf(maxWidth, maxHeight)
         val diameterDp = (maxFit * visualScale).coerceAtMost(maxFit)
-        val hasUnit = style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()
 
         Box(
             modifier = Modifier.size(diameterDp),
@@ -1002,7 +1311,7 @@ private fun ClassicDialBody(
                 val minDim = size.minDimension
                 if (minDim < 36f) return@Canvas
                 val outerPad = minDim * (0.065f / visualScale.coerceAtLeast(0.85f)).coerceIn(0.025f, 0.14f)
-                val trackStroke = (minDim * 0.065f * thicknessScale).coerceIn(3.5f, minDim * 0.16f)
+                val trackStroke = (minDim * 0.065f * thicknessScale).safeCoerceIn(3.5f, (minDim * 0.16f).coerceAtLeast(3.5f))
                 val dialDiameter = minDim - outerPad * 2f
                 val topLeft = Offset(
                     x = (size.width - dialDiameter) * 0.5f,
@@ -1176,46 +1485,21 @@ private fun ClassicDialBody(
             }
 
             // Bottom digital value cleanly framed inside open 90-degree dial notch
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+            GaugeValueAndUnitReadout(
+                style = style,
+                valueText = valueText,
+                unit = unit,
+                valueColor = valueColor,
+                unitColor = unitColor,
+                maxScaleMultiplier = 1.25f,
+                minFontSizeSp = 12f,
+                unitSizeMultiplier = 0.88f,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(0.56f)
                     .fillMaxHeight(0.32f)
                     .padding(bottom = 5.dp)
-            ) {
-                if (style.valueStyle.placement != TextPlacement.HIDDEN &&
-                    style.valueStyle.placement != TextPlacement.BOTTOM
-                ) {
-                    AutoFitNumericReadout(
-                        text = valueText,
-                        color = valueColor,
-                        baseStyle = style.valueStyle.toComposeTextStyle(
-                            isNumeric = true,
-                            numberFontStyle = style.numberFontStyle
-                        ),
-                        numberFontStyle = style.numberFontStyle,
-                        maxScaleMultiplier = 1.25f,
-                        minFontSizeSp = 12f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-                if (hasUnit) {
-                    Text(
-                        text = CarBidi.isolateLtr(unit),
-                        style = style.unitStyle.toComposeTextStyle(
-                            isNumeric = false,
-                            titleFontStyle = style.titleFontStyle
-                        ).copy(fontSize = (style.unitStyle.fontSizeSp * 0.88f).coerceAtLeast(8.5f).sp),
-                        color = unitColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+            )
         }
     }
 }
@@ -1234,65 +1518,34 @@ private fun GiantDigitalBody(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isCompact = maxHeight < 68.dp
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = if (isCompact) 1.dp else 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            if (style.valueStyle.placement != TextPlacement.HIDDEN) {
-                AutoFitNumericReadout(
-                    text = valueText,
-                    color = valueColor,
-                    baseStyle = style.valueStyle.toComposeTextStyle(
-                        isNumeric = true,
-                        numberFontStyle = style.numberFontStyle
-                    ),
-                    numberFontStyle = style.numberFontStyle,
-                    maxScaleMultiplier = 2.4f,
-                    minFontSizeSp = if (isCompact) 12f else 16f,
-                    fillWidthMode = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-                Spacer(modifier = Modifier.height(if (isCompact) 3.dp else 6.dp))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(16.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor)
-                )
-                if (style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()) {
-                    // Clean visual gap between the accent dash and the LTR unit label (e.g. km/L)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = CarBidi.isolateLtr(unit),
-                        style = style.unitStyle.toComposeTextStyle(
-                            isNumeric = false,
-                            titleFontStyle = style.titleFontStyle
-                        ).copy(
-                            fontSize = if (isCompact) {
-                                style.unitStyle.fontSizeSp.coerceAtMost(12f).sp
-                            } else {
-                                style.unitStyle.fontSizeSp.sp
-                            }
-                        ),
-                        color = unitColor,
-                        maxLines = 1,
-                        softWrap = false
+        val showValueInBody = isValueInGaugeBody(style)
+        val showUnitInBody = unit.isNotBlank() && style.unitStyle.placement != TextPlacement.HIDDEN && showValueInBody
+        val unitIsBottomOrCenter = style.unitStyle.placement == TextPlacement.BOTTOM || style.unitStyle.placement == TextPlacement.CENTER
+        GaugeValueAndUnitReadout(
+            style = style,
+            valueText = valueText,
+            unit = unit,
+            valueColor = valueColor,
+            unitColor = unitColor,
+            maxScaleMultiplier = 2.4f,
+            minFontSizeSp = if (isCompact) 12f else 16f,
+            fillWidthMode = true,
+            unitMaxFontSizeSp = if (isCompact) 12f else null,
+            leadingUnitDecor = if (showUnitInBody && unitIsBottomOrCenter) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .width(16.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accentColor)
                     )
                 }
-            }
-        }
+            } else null,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = if (isCompact) 1.dp else 4.dp)
+        )
     }
 }
 
@@ -1377,45 +1630,18 @@ private fun GraduatedBarBody(
 
         @Composable
         fun ValueUnitReadout(rowModifier: Modifier, minValSp: Float, compactUnit: Boolean) {
-            Row(
-                modifier = rowModifier,
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AutoFitNumericReadout(
-                    text = valueText,
-                    color = valueColor,
-                    baseStyle = style.valueStyle.toComposeTextStyle(
-                        isNumeric = true,
-                        numberFontStyle = style.numberFontStyle
-                    ),
-                    numberFontStyle = style.numberFontStyle,
-                    maxScaleMultiplier = if (compactUnit) 1.25f else 1.55f,
-                    minFontSizeSp = minValSp,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxHeight()
-                )
-                if (showUnit) {
-                    Spacer(modifier = Modifier.width(if (compactUnit) 4.dp else 6.dp))
-                    Text(
-                        text = CarBidi.isolateLtr(unit),
-                        style = style.unitStyle.toComposeTextStyle(
-                            isNumeric = false,
-                            titleFontStyle = style.titleFontStyle
-                        ).copy(
-                            fontSize = if (compactUnit) {
-                                style.unitStyle.fontSizeSp.coerceAtMost(11.5f).sp
-                            } else {
-                                style.unitStyle.fontSizeSp.sp
-                            }
-                        ),
-                        color = unitColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+            GaugeValueAndUnitReadout(
+                style = style,
+                valueText = valueText,
+                unit = unit,
+                valueColor = valueColor,
+                unitColor = unitColor,
+                maxScaleMultiplier = if (compactUnit) 1.25f else 1.55f,
+                minFontSizeSp = minValSp,
+                unitMaxFontSizeSp = if (compactUnit) 11.5f else null,
+                defaultUnitHorizontal = true,
+                modifier = rowModifier
+            )
         }
 
         @Composable
@@ -1426,9 +1652,9 @@ private fun GraduatedBarBody(
                 if (w < 24f || h < 8f) return@Canvas
                 val canShowRuler = style.showScaleNumbers && h >= 22.dp.toPx()
                 val baseBarH = if (canShowRuler) {
-                    (h * 0.36f * thicknessScale).coerceIn(8f, (h * 0.56f).coerceAtLeast(10f))
+                    (h * 0.36f * thicknessScale).safeCoerceIn(8f, (h * 0.56f).coerceAtLeast(10f))
                 } else {
-                    (h * 0.68f * thicknessScale).coerceIn(9f, h.coerceAtLeast(10f))
+                    (h * 0.68f * thicknessScale).safeCoerceIn(9f, h.coerceAtLeast(10f))
                 }
                 val barTop = if (canShowRuler) 0f else (h - baseBarH) * 0.5f
                 val corner = CornerRadius(baseBarH * 0.35f, baseBarH * 0.35f)
@@ -1464,7 +1690,7 @@ private fun GraduatedBarBody(
                         size = Size(fillW, baseBarH),
                         cornerRadius = corner
                     )
-                    val markerX = fillW.coerceIn(3f, w - 3f)
+                    val markerX = fillW.safeCoerceIn(3f, (w - 3f).coerceAtLeast(3f))
                     val tipCol = if (pointerColor != Color.Transparent) pointerColor else Color.White
                     drawLine(
                         color = tipCol,
@@ -1480,7 +1706,7 @@ private fun GraduatedBarBody(
                     val minorLen = minOf(3.5f, (h - tickTop).coerceAtLeast(2f))
                     val majorLen = minOf(6f, (h - tickTop).coerceAtLeast(3f))
                     for (minorFrac in scaleLayout.minorFractions) {
-                        val x = (w * minorFrac).coerceIn(1f, w - 1f)
+                        val x = (w * minorFrac).safeCoerceIn(1f, (w - 1f).coerceAtLeast(1f))
                         drawLine(
                             color = scaleColor.copy(alpha = 0.5f),
                             start = Offset(x, tickTop),
@@ -1489,7 +1715,7 @@ private fun GraduatedBarBody(
                         )
                     }
                     for (tick in scaleLayout.majorTicks) {
-                        val x = (w * tick.fraction).coerceIn(1f, w - 1f)
+                        val x = (w * tick.fraction).safeCoerceIn(1f, (w - 1f).coerceAtLeast(1f))
                         drawLine(
                             color = scaleColor,
                             start = Offset(x, tickTop),
@@ -1666,7 +1892,7 @@ private fun BoldRingBody(
                 if (minDim < 32f) return@Canvas
                 val showOuterScale = style.showScaleNumbers && minDim >= 106f
                 val stroke = (if (showOuterScale) minDim * 0.125f else minDim * 0.145f)
-                    .let { (it * thicknessScale).coerceIn(5f, minDim * 0.24f) }
+                    .let { (it * thicknessScale).safeCoerceIn(5f, (minDim * 0.24f).coerceAtLeast(5f)) }
                 val outerLabelPad = if (showOuterScale) 13.dp.toPx() else 0f
                 val inset = stroke * 0.65f + outerLabelPad
                 val arcDim = (minDim - inset * 2f).coerceAtLeast(24f)
@@ -1782,47 +2008,121 @@ private fun BoldRingBody(
                 }
             }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+            GaugeValueAndUnitReadout(
+                style = style,
+                valueText = valueText,
+                unit = unit,
+                valueColor = valueColor,
+                unitColor = unitColor,
+                maxScaleMultiplier = 1.45f,
+                minFontSizeSp = 14f,
                 modifier = Modifier
                     .fillMaxWidth(0.56f)
                     .fillMaxHeight(0.50f)
-            ) {
-                AutoFitNumericReadout(
-                    text = valueText,
-                    color = valueColor,
-                    baseStyle = style.valueStyle.toComposeTextStyle(
-                        isNumeric = true,
-                        numberFontStyle = style.numberFontStyle
-                    ),
-                    numberFontStyle = style.numberFontStyle,
-                    maxScaleMultiplier = 1.45f,
-                    minFontSizeSp = 14f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-                if (style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()) {
-                    Text(
-                        text = CarBidi.isolateLtr(unit),
-                        style = style.unitStyle.toComposeTextStyle(
-                            isNumeric = false,
-                            titleFontStyle = style.titleFontStyle
-                        ),
-                        color = unitColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+            )
         }
     }
 }
 
 // ============================================================================
-// Shape 5: WIDE_SEMI_ARC (Improved InfoCar 180-Degree Thick Semi-Arc + Step Scale)
+// Shape 5: WIDE_SEMI_ARC (Centered Semi-Arc + Outer Scale + Safe Inner Readout)
 // ============================================================================
+internal data class WideSemiArcGeometry(
+    val strokePx: Float,
+    val diameterPx: Float,
+    val radiusPx: Float,
+    val centerX: Float,
+    val centerY: Float,
+    val arcTopLeftX: Float,
+    val arcTopLeftY: Float,
+    val tickOuterPx: Float,
+    val minorTickLenPx: Float,
+    val majorTickLenPx: Float,
+    val outerLabelRadiusPx: Float,
+    val readoutLeftPx: Float,
+    val readoutTopPx: Float,
+    val readoutWidthPx: Float,
+    val readoutHeightPx: Float
+)
+
+internal fun computeWideSemiArcGeometry(
+    widthPx: Float,
+    heightPx: Float,
+    strokeScale: Float = 1f,
+    visualScale: Float = 1f,
+    showScaleNumbers: Boolean = true,
+    labelHeightPx: Float = 18f,
+    densityPxPerDp: Float = 2.5f
+): WideSemiArcGeometry {
+    val safeW = widthPx.coerceAtLeast(1f)
+    val safeH = heightPx.coerceAtLeast(1f)
+    val safeDensity = if (densityPxPerDp.isFinite() && densityPxPerDp > 0f) densityPxPerDp else 2.5f
+    val safeStrokeScale = if (strokeScale.isFinite()) strokeScale.coerceIn(0.55f, 1.85f) else 1f
+    val safeVisualScale = if (visualScale.isFinite()) visualScale.coerceIn(0.70f, 1.25f) else 1f
+    val safeLabelH = if (showScaleNumbers && labelHeightPx.isFinite()) labelHeightPx.coerceAtLeast(8f) else 0f
+    val labelGap = if (showScaleNumbers) (3.5f * safeDensity).coerceAtLeast(3f) else 0f
+    val topLabelPad = if (showScaleNumbers) safeLabelH + labelGap else 2f * safeDensity
+    val bottomLabelPad = if (showScaleNumbers) safeLabelH + (2.5f * safeDensity) else 2f * safeDensity
+    val sidePad = if (showScaleNumbers) (8f * safeDensity).coerceAtLeast(4f) else 2f * safeDensity
+
+    val rawStroke = minOf(safeW, safeH * 1.45f) * 0.115f * safeStrokeScale
+    val maxStroke = (minOf(safeW, safeH) * 0.20f).coerceAtLeast(4f)
+    val strokePx = rawStroke.safeCoerceIn(4f, maxStroke)
+    val halfStroke = strokePx * 0.5f
+
+    val availForRadiusH = (safeH - topLabelPad - bottomLabelPad - strokePx * 1.08f).coerceAtLeast(8f)
+    val availForRadiusW = ((safeW - sidePad * 2f - strokePx) * 0.5f).coerceAtLeast(8f)
+    val maxFitRadius = minOf(availForRadiusW, availForRadiusH).coerceAtLeast(8f)
+    val baseRadius = (maxFitRadius * safeVisualScale).safeCoerceIn(8f, maxFitRadius)
+    val diameterPx = baseRadius * 2f
+
+    // Vertically center the complete assembly (outer labels + arc + bottom endpoint labels)
+    val totalAssemblyH = topLabelPad + baseRadius + strokePx * 1.08f + bottomLabelPad
+    val extraV = (safeH - totalAssemblyH).coerceAtLeast(0f)
+    val assemblyTop = extraV * 0.46f
+    val centerX = safeW * 0.5f
+    val centerY = assemblyTop + topLabelPad + halfStroke + baseRadius
+    val arcTopLeftX = centerX - baseRadius
+    val arcTopLeftY = centerY - baseRadius
+
+    // Graduation ticks on inner rim of the semi-arc
+    val tickOuterPx = (baseRadius - halfStroke - 1.5f).coerceAtLeast(4f)
+    val minorTickLenPx = (baseRadius * 0.048f).safeCoerceIn(2f, (tickOuterPx * 0.14f).coerceAtLeast(2f))
+    val majorTickLenPx = (baseRadius * 0.088f).safeCoerceIn(3f, (tickOuterPx * 0.22f).coerceAtLeast(3f))
+
+    // Upper tick labels sit cleanly OUTSIDE the outer edge of the arc
+    val outerLabelRadiusPx = baseRadius + halfStroke + labelGap + safeLabelH * 0.5f
+
+    // Safe inner readout cavity strictly BELOW inner arc edge + major ticks
+    val innerClearancePad = (3f * safeDensity).coerceAtLeast(2f)
+    val innerRadiusPx = (tickOuterPx - majorTickLenPx - innerClearancePad).coerceAtLeast(8f)
+    val arcInnerTopPx = arcTopLeftY + halfStroke + majorTickLenPx + 1f
+    val readoutTopPx = maxOf(centerY - innerRadiusPx * 0.86f, arcInnerTopPx)
+    val readoutBottomPx = (centerY + halfStroke * 0.88f).coerceAtMost(safeH - 1f)
+    val safeReadoutTopPx = minOf(readoutTopPx, (readoutBottomPx - 10f).coerceAtLeast(0f))
+    val readoutHeightPx = (readoutBottomPx - safeReadoutTopPx).coerceAtLeast(10f)
+    val maxReadoutWidth = (innerRadiusPx * 1.72f).safeCoerceIn(16f, (safeW * 0.82f).coerceAtLeast(16f))
+    val readoutLeftPx = (centerX - maxReadoutWidth * 0.5f).safeCoerceIn(0f, (safeW - maxReadoutWidth).coerceAtLeast(0f))
+
+    return WideSemiArcGeometry(
+        strokePx = strokePx,
+        diameterPx = diameterPx,
+        radiusPx = baseRadius,
+        centerX = centerX,
+        centerY = centerY,
+        arcTopLeftX = arcTopLeftX,
+        arcTopLeftY = arcTopLeftY,
+        tickOuterPx = tickOuterPx,
+        minorTickLenPx = minorTickLenPx,
+        majorTickLenPx = majorTickLenPx,
+        outerLabelRadiusPx = outerLabelRadiusPx,
+        readoutLeftPx = readoutLeftPx,
+        readoutTopPx = safeReadoutTopPx,
+        readoutWidthPx = maxReadoutWidth,
+        readoutHeightPx = readoutHeightPx
+    )
+}
+
 @Composable
 private fun WideSemiArcBody(
     style: WidgetStyle,
@@ -1899,23 +2199,48 @@ private fun WideSemiArcBody(
     }
     val visualScale = style.gaugeVisualScale.coerceIn(0.70f, 1.25f)
     val thicknessScale = style.gaugeThicknessScale.coerceIn(0.55f, 1.85f)
+    val maxLabelHeightPx = remember(arcLabels) {
+        arcLabels.maxOfOrNull { it.second.size.height.toFloat() } ?: 18f
+    }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val heightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val geom = remember(
+            widthPx,
+            heightPx,
+            thicknessScale,
+            visualScale,
+            style.showScaleNumbers,
+            maxLabelHeightPx,
+            density.density
+        ) {
+            computeWideSemiArcGeometry(
+                widthPx = widthPx,
+                heightPx = heightPx,
+                strokeScale = thicknessScale,
+                visualScale = visualScale,
+                showScaleNumbers = style.showScaleNumbers,
+                labelHeightPx = maxLabelHeightPx,
+                densityPxPerDp = density.density
+            )
+        }
+
+        val drawTickLabels = style.showScaleNumbers && arcLabels.isNotEmpty() && geom.radiusPx >= 28f * density.density
+
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             if (w < 40f || h < 30f) return@Canvas
-            val stroke = (minOf(w, h * 1.4f) * 0.125f * thicknessScale).coerceIn(5f, minOf(w, h) * 0.24f)
-            val maxDiameter = (minOf(w - stroke * 1.8f, (h - stroke * 1.25f) * 1.72f) * visualScale)
-                .coerceIn(24f, minOf(w - stroke * 1.1f, h * 1.82f))
-            val arcSize = Size(maxDiameter, maxDiameter)
-            val topLeft = Offset((w - maxDiameter) * 0.5f, h - maxDiameter * 0.52f - stroke * 0.65f)
-            val center = Offset(topLeft.x + maxDiameter * 0.5f, topLeft.y + maxDiameter * 0.5f)
-            val radius = maxDiameter * 0.5f
 
+            val arcSize = Size(geom.diameterPx, geom.diameterPx)
+            val topLeft = Offset(geom.arcTopLeftX, geom.arcTopLeftY)
+            val center = Offset(geom.centerX, geom.centerY)
+            val radius = geom.radiusPx
+            val stroke = geom.strokePx
+
+            // Base arc track
             drawArc(
                 color = trackColor,
                 startAngle = 180f,
@@ -1927,13 +2252,15 @@ private fun WideSemiArcBody(
             )
 
             // Step-aligned graduation ticks along inner edge of semi-arc
-            val tickOuter = radius - stroke * 0.62f
+            val tickOuter = geom.tickOuterPx
             for (minorFrac in scaleLayout.minorFractions) {
                 val rad = ((180f + 180f * minorFrac) * PI / 180.0).toFloat()
-                val tLen = (radius * 0.045f).coerceAtLeast(2.5f)
                 drawLine(
                     color = scaleColor.copy(alpha = 0.45f),
-                    start = Offset(center.x + cos(rad) * (tickOuter - tLen), center.y + sin(rad) * (tickOuter - tLen)),
+                    start = Offset(
+                        center.x + cos(rad) * (tickOuter - geom.minorTickLenPx),
+                        center.y + sin(rad) * (tickOuter - geom.minorTickLenPx)
+                    ),
                     end = Offset(center.x + cos(rad) * tickOuter, center.y + sin(rad) * tickOuter),
                     strokeWidth = 1.2f,
                     cap = StrokeCap.Round
@@ -1941,16 +2268,19 @@ private fun WideSemiArcBody(
             }
             for (tick in scaleLayout.majorTicks) {
                 val rad = ((180f + 180f * tick.fraction) * PI / 180.0).toFloat()
-                val tLen = (radius * 0.085f).coerceAtLeast(4f)
                 drawLine(
                     color = if (tick.fraction >= 0.85f) Color(0xFFFF3B5C) else scaleColor,
-                    start = Offset(center.x + cos(rad) * (tickOuter - tLen), center.y + sin(rad) * (tickOuter - tLen)),
+                    start = Offset(
+                        center.x + cos(rad) * (tickOuter - geom.majorTickLenPx),
+                        center.y + sin(rad) * (tickOuter - geom.majorTickLenPx)
+                    ),
                     end = Offset(center.x + cos(rad) * tickOuter, center.y + sin(rad) * tickOuter),
                     strokeWidth = 2f,
                     cap = StrokeCap.Round
                 )
             }
 
+            // Active animated arc fill
             val p = progressState.value.coerceIn(0f, 1f)
             if (p > 0.004f) {
                 val activeSweep = 180f * p
@@ -1976,33 +2306,35 @@ private fun WideSemiArcBody(
                 )
             }
 
+            // Optional pointer dot on arc tip
             if (style.needleThemeMode != NeedleThemeMode.ARC_ONLY_NO_NEEDLE && pointerColor != Color.Transparent) {
                 val rad = ((180f + 180f * p) * PI / 180.0).toFloat()
                 val tip = Offset(center.x + cos(rad) * radius, center.y + sin(rad) * radius)
                 drawCircle(color = pointerColor, radius = (stroke * 0.42f).coerceAtLeast(4f), center = tip)
             }
 
-            if (arcLabels.isNotEmpty() && h >= 58f) {
-                val labelRadius = (tickOuter - radius * 0.16f).coerceAtLeast(radius * 0.42f)
-                val stride = computeRadialLabelStride(arcLabels, labelRadius, 180f)
+            // Scale labels cleanly outside the upper arc rim; endpoints under the left/right tips
+            if (drawTickLabels) {
+                val stride = computeRadialLabelStride(arcLabels, geom.outerLabelRadiusPx, 180f)
+                val endpointY = (center.y + stroke * 0.55f + 2f * density.density)
+                    .safeCoerceIn(0f, (h - maxLabelHeightPx).coerceAtLeast(0f))
                 for (idx in arcLabels.indices step stride) {
                     val (frac, layout) = arcLabels[idx]
-                    val rad = ((180f + 180f * frac) * PI / 180.0).toFloat()
-                    val lx = (center.x + cos(rad) * labelRadius - layout.size.width * 0.5f)
-                        .coerceIn(0f, (w - layout.size.width).coerceAtLeast(0f))
-                    val ly = (center.y + sin(rad) * labelRadius - layout.size.height * 0.5f)
-                        .coerceIn(0f, (h - layout.size.height).coerceAtLeast(0f))
-                    // Keep lower center clear for the digital readout when near 0 or max endpoints
-                    if (frac in 0.14f..0.86f || ly < center.y - 2f) {
-                        drawText(layout, topLeft = Offset(lx, ly))
+                    if (frac <= 0.05f) {
+                        val lx = (geom.arcTopLeftX - layout.size.width * 0.35f)
+                            .safeCoerceIn(0f, (w - layout.size.width).coerceAtLeast(0f))
+                        drawText(layout, topLeft = Offset(lx, endpointY))
+                    } else if (frac >= 0.95f) {
+                        val lx = (geom.arcTopLeftX + geom.diameterPx - layout.size.width * 0.65f)
+                            .safeCoerceIn(0f, (w - layout.size.width).coerceAtLeast(0f))
+                        drawText(layout, topLeft = Offset(lx, endpointY))
                     } else {
-                        val edgeX = if (frac < 0.5f) {
-                            topLeft.x.coerceAtLeast(2f)
-                        } else {
-                            (topLeft.x + maxDiameter - layout.size.width).coerceIn(0f, (w - layout.size.width - 2f).coerceAtLeast(0f))
-                        }
-                        val edgeY = (center.y + stroke * 0.55f).coerceIn(0f, (h - layout.size.height).coerceAtLeast(0f))
-                        drawText(layout, topLeft = Offset(edgeX, edgeY))
+                        val rad = ((180f + 180f * frac) * PI / 180.0).toFloat()
+                        val lx = (center.x + cos(rad) * geom.outerLabelRadiusPx - layout.size.width * 0.5f)
+                            .safeCoerceIn(0f, (w - layout.size.width).coerceAtLeast(0f))
+                        val ly = (center.y + sin(rad) * geom.outerLabelRadiusPx - layout.size.height * 0.5f)
+                            .safeCoerceIn(0f, (h - layout.size.height).coerceAtLeast(0f))
+                        drawText(layout, topLeft = Offset(lx, ly))
                     }
                 }
             }
@@ -2014,41 +2346,20 @@ private fun WideSemiArcBody(
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        val readoutWidthDp = with(density) { geom.readoutWidthPx.toDp() }
+        val readoutHeightDp = with(density) { geom.readoutHeightPx.toDp() }
+        GaugeValueAndUnitReadout(
+            style = style,
+            valueText = valueText,
+            unit = unit,
+            valueColor = valueColor,
+            unitColor = unitColor,
+            maxScaleMultiplier = 1.35f,
+            minFontSizeSp = 12f,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(0.60f)
-                .fillMaxHeight(0.54f)
-                .padding(bottom = 3.dp)
-        ) {
-            AutoFitNumericReadout(
-                text = valueText,
-                color = valueColor,
-                baseStyle = style.valueStyle.toComposeTextStyle(
-                    isNumeric = true,
-                    numberFontStyle = style.numberFontStyle
-                ),
-                numberFontStyle = style.numberFontStyle,
-                maxScaleMultiplier = 1.35f,
-                minFontSizeSp = 12f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-            if (style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()) {
-                Text(
-                    text = CarBidi.isolateLtr(unit),
-                    style = style.unitStyle.toComposeTextStyle(
-                        isNumeric = false,
-                        titleFontStyle = style.titleFontStyle
-                    ),
-                    color = unitColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+                .offset { IntOffset(geom.readoutLeftPx.roundToInt(), geom.readoutTopPx.roundToInt()) }
+                .size(width = readoutWidthDp, height = readoutHeightDp)
+        )
     }
 }
 
@@ -2131,7 +2442,7 @@ private fun VerticalPillBody(
             val h = size.height
             if (totalW < 8f || h < 16f) return@Canvas
             val pillW = if (style.showScaleNumbers) {
-                (20.dp.toPx() * thicknessScale).coerceIn(10.dp.toPx(), totalW * 0.52f)
+                (20.dp.toPx() * thicknessScale).safeCoerceIn(10.dp.toPx(), (totalW * 0.52f).coerceAtLeast(10.dp.toPx()))
             } else {
                 totalW
             }
@@ -2163,7 +2474,7 @@ private fun VerticalPillBody(
 
             // Step-aligned minor & major graduation notches on pill
             for (minorFrac in scaleLayout.minorFractions) {
-                val yy = (h * (1f - minorFrac)).coerceIn(2f, h - 2f)
+                val yy = (h * (1f - minorFrac)).safeCoerceIn(2f, (h - 2f).coerceAtLeast(2f))
                 drawLine(
                     color = Color.White.copy(alpha = 0.22f),
                     start = Offset(pillW * 0.30f, yy),
@@ -2172,7 +2483,7 @@ private fun VerticalPillBody(
                 )
             }
             for (tick in scaleLayout.majorTicks) {
-                val yy = (h * (1f - tick.fraction)).coerceIn(2f, h - 2f)
+                val yy = (h * (1f - tick.fraction)).safeCoerceIn(2f, (h - 2f).coerceAtLeast(2f))
                 drawLine(
                     color = Color.White.copy(alpha = 0.55f),
                     start = Offset(pillW * 0.20f, yy),
@@ -2194,41 +2505,19 @@ private fun VerticalPillBody(
             }
         }
 
-        Column(
+        GaugeValueAndUnitReadout(
+            style = style,
+            valueText = valueText,
+            unit = unit,
+            valueColor = valueColor,
+            unitColor = unitColor,
+            maxScaleMultiplier = 1.65f,
+            minFontSizeSp = 15f,
+            fillWidthMode = true,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            AutoFitNumericReadout(
-                text = valueText,
-                color = valueColor,
-                baseStyle = style.valueStyle.toComposeTextStyle(
-                    isNumeric = true,
-                    numberFontStyle = style.numberFontStyle
-                ),
-                numberFontStyle = style.numberFontStyle,
-                maxScaleMultiplier = 1.65f,
-                minFontSizeSp = 15f,
-                fillWidthMode = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-            if (style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()) {
-                Text(
-                    text = CarBidi.isolateLtr(unit),
-                    style = style.unitStyle.toComposeTextStyle(
-                        isNumeric = false,
-                        titleFontStyle = style.titleFontStyle
-                    ),
-                    color = unitColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+                .fillMaxHeight()
+        )
     }
 }
 
@@ -2321,41 +2610,19 @@ private fun LiveSparklineBody(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
+        GaugeValueAndUnitReadout(
+            style = style,
+            valueText = valueText,
+            unit = unit,
+            valueColor = valueColor,
+            unitColor = unitColor,
+            maxScaleMultiplier = 1.35f,
+            minFontSizeSp = 14f,
+            defaultUnitHorizontal = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.45f),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AutoFitNumericReadout(
-                text = valueText,
-                color = valueColor,
-                baseStyle = style.valueStyle.toComposeTextStyle(
-                    isNumeric = true,
-                    numberFontStyle = style.numberFontStyle
-                ),
-                numberFontStyle = style.numberFontStyle,
-                maxScaleMultiplier = 1.35f,
-                minFontSizeSp = 14f,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            )
-            if (style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()) {
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = CarBidi.isolateLtr(unit),
-                    style = style.unitStyle.toComposeTextStyle(
-                        isNumeric = false,
-                        titleFontStyle = style.titleFontStyle
-                    ),
-                    color = unitColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+                .weight(0.45f)
+        )
 
         Canvas(
             modifier = Modifier
@@ -2488,7 +2755,6 @@ private fun StatusPillBody(
         CarThemeCatalog.blendColors(cardBg, valueColor, 0.18f)
     }
     val pillBorder = BorderStroke(1.dp, valueColor.copy(alpha = if (isBrightSurface) 0.30f else 0.16f))
-    val showUnit = style.unitStyle.placement != TextPlacement.HIDDEN && unit.isNotBlank()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isCompact = maxHeight < 68.dp
@@ -2521,72 +2787,21 @@ private fun StatusPillBody(
                     )
                 )
             }
-            if (isCompact) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AutoFitNumericReadout(
-                        text = valueText,
-                        color = valueColor,
-                        baseStyle = style.valueStyle.toComposeTextStyle(
-                            isNumeric = true,
-                            numberFontStyle = style.numberFontStyle
-                        ),
-                        numberFontStyle = style.numberFontStyle,
-                        maxScaleMultiplier = 1.4f,
-                        minFontSizeSp = 11f,
-                        fillWidthMode = false,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .fillMaxHeight()
-                    )
-                    if (showUnit) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = CarBidi.isolateLtr(unit),
-                            style = style.unitStyle.toComposeTextStyle(
-                                isNumeric = false,
-                                titleFontStyle = style.titleFontStyle
-                            ).copy(fontSize = style.unitStyle.fontSizeSp.coerceAtMost(11.5f).sp),
-                            color = unitColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            } else {
-                AutoFitNumericReadout(
-                    text = valueText,
-                    color = valueColor,
-                    baseStyle = style.valueStyle.toComposeTextStyle(
-                        isNumeric = true,
-                        numberFontStyle = style.numberFontStyle
-                    ),
-                    numberFontStyle = style.numberFontStyle,
-                    maxScaleMultiplier = 1.9f,
-                    minFontSizeSp = 12f,
-                    fillWidthMode = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-                if (showUnit) {
-                    Text(
-                        text = CarBidi.isolateLtr(unit),
-                        style = style.unitStyle.toComposeTextStyle(
-                            isNumeric = false,
-                            titleFontStyle = style.titleFontStyle
-                        ),
-                        color = unitColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+            GaugeValueAndUnitReadout(
+                style = style,
+                valueText = valueText,
+                unit = unit,
+                valueColor = valueColor,
+                unitColor = unitColor,
+                maxScaleMultiplier = if (isCompact) 1.4f else 1.9f,
+                minFontSizeSp = if (isCompact) 11f else 12f,
+                fillWidthMode = !isCompact,
+                unitMaxFontSizeSp = if (isCompact) 11.5f else null,
+                defaultUnitHorizontal = isCompact,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
         }
     }
 }
