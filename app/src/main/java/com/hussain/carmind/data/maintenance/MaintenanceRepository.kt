@@ -9,6 +9,7 @@ import com.hussain.carmind.domain.maintenance.MaintenanceLog
 import com.hussain.carmind.domain.maintenance.MaintenanceReminder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,7 @@ interface MaintenanceRepository {
     ): Long
     suspend fun saveLog(log: MaintenanceLog): Long
     suspend fun deleteLog(logId: Long)
+    fun release() {}
 }
 
 /**
@@ -325,6 +327,10 @@ class SqliteMaintenanceRepository(
             notes = getString(getColumnIndexOrThrow("notes")).orEmpty(),
             createdAtMs = getLong(getColumnIndexOrThrow("created_at_ms"))
         )
+    }
+
+    override fun release() {
+        repoScope.cancel()
     }
 
     private fun Cursor.toMaintenanceLog(): MaintenanceLog {

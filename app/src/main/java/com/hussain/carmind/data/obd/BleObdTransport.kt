@@ -224,8 +224,7 @@ class BleGattObdTransport(
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (isClosed || activeGatt !== gatt) {
-                runCatching { gatt.disconnect() }
-                runCatching { gatt.close() }
+                safeDisconnectAndClose(gatt)
                 return
             }
 
@@ -646,6 +645,24 @@ class BleGattObdTransport(
         if (gatt != null) {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
+        }
+    }
+
+    private fun safeDisconnectAndClose(gatt: BluetoothGatt) {
+        if (!ObdPermissions.hasBluetoothConnectPermission(appContext)) return
+        try {
+            gatt.disconnect()
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
+        } catch (_: Exception) {
+            // Best-effort disconnect
+        }
+        try {
+            gatt.close()
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
+        } catch (_: Exception) {
+            // Best-effort close
         }
     }
 

@@ -28,6 +28,17 @@ import org.json.JSONObject
  */
 object DashboardConfigJsonSerializer {
 
+    private const val MAX_CONFIG_JSON_CHARS = 1_024 * 1024
+    private const val MAX_PAGES = 20
+    private const val MAX_WIDGETS_PER_PAGE = 64
+    private const val MAX_ZONES_PER_WIDGET = 16
+    private const val MAX_CUSTOM_PRESETS = 32
+    private const val MAX_ID_CHARS = 64
+    private const val MAX_TITLE_CHARS = 80
+    private const val MAX_CUSTOM_TITLE_CHARS = 60
+    private const val MAX_CUSTOM_UNIT_CHARS = 24
+    private const val MAX_HEX_CHARS = 16
+
     fun toJson(config: DashboardConfig): String {
         val root = JSONObject().apply {
             put("version", config.version)
@@ -41,13 +52,14 @@ object DashboardConfigJsonSerializer {
     }
 
     fun fromJson(raw: String?): DashboardConfig? {
-        if (raw.isNullOrBlank()) return null
+        if (raw.isNullOrBlank() || raw.length > MAX_CONFIG_JSON_CHARS) return null
         return runCatching {
             val root = JSONObject(raw)
             val version = root.optInt("version", DashboardConfig.CURRENT_VERSION)
             val pagesArray = root.optJSONArray("pages") ?: return null
+            val pageCount = minOf(pagesArray.length(), MAX_PAGES)
             val pages = buildList {
-                for (i in 0 until pagesArray.length()) {
+                for (i in 0 until pageCount) {
                     pagesArray.optJSONObject(i)?.let { pageObj ->
                         parsePage(pageObj)?.let(::add)
                     }
@@ -99,14 +111,11 @@ object DashboardConfigJsonSerializer {
         val defaults = DashboardGlobalSettings()
         return DashboardGlobalSettings(
             keepScreenOn = obj.optBoolean("keepScreenOn", defaults.keepScreenOn),
-            backgroundColorHex = obj.optString("backgroundColorHex", defaults.backgroundColorHex),
-            globalAccentColorHex = obj.optString("globalAccentColorHex", defaults.globalAccentColorHex),
-            globalTitleSizeSp = obj.optDouble("globalTitleSizeSp", defaults.globalTitleSizeSp.toDouble())
-                .toFloat().coerceIn(9f, 24f),
-            globalValueSizeSp = obj.optDouble("globalValueSizeSp", defaults.globalValueSizeSp.toDouble())
-                .toFloat().coerceIn(14f, 52f),
-            globalUnitSizeSp = obj.optDouble("globalUnitSizeSp", defaults.globalUnitSizeSp.toDouble())
-                .toFloat().coerceIn(8f, 22f),
+            backgroundColorHex = obj.optString("backgroundColorHex", defaults.backgroundColorHex).take(MAX_HEX_CHARS),
+            globalAccentColorHex = obj.optString("globalAccentColorHex", defaults.globalAccentColorHex).take(MAX_HEX_CHARS),
+            globalTitleSizeSp = finiteFloat(obj, "globalTitleSizeSp", defaults.globalTitleSizeSp).coerceIn(9f, 24f),
+            globalValueSizeSp = finiteFloat(obj, "globalValueSizeSp", defaults.globalValueSizeSp).coerceIn(14f, 52f),
+            globalUnitSizeSp = finiteFloat(obj, "globalUnitSizeSp", defaults.globalUnitSizeSp).coerceIn(8f, 22f),
             hudModeEnabled = obj.optBoolean("hudModeEnabled", defaults.hudModeEnabled),
             showPageTabs = obj.optBoolean("showPageTabs", defaults.showPageTabs),
             showConnectionBanner = obj.optBoolean("showConnectionBanner", defaults.showConnectionBanner),
@@ -141,14 +150,15 @@ object DashboardConfigJsonSerializer {
     }
 
     fun customPresetsFromJson(raw: String?): List<CustomDashboardPreset> {
-        if (raw.isNullOrBlank()) return emptyList()
+        if (raw.isNullOrBlank() || raw.length > MAX_CONFIG_JSON_CHARS) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
+            val count = minOf(arr.length(), MAX_CUSTOM_PRESETS)
             buildList {
-                for (i in 0 until arr.length()) {
+                for (i in 0 until count) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id", "").trim()
-                    val name = obj.optString("name", "").trim()
+                    val id = obj.optString("id", "").trim().take(MAX_ID_CHARS)
+                    val name = obj.optString("name", "").trim().take(MAX_TITLE_CHARS)
                     val pageObj = obj.optJSONObject("page") ?: continue
                     val page = parsePage(pageObj) ?: continue
                     if (id.isNotEmpty() && name.isNotEmpty()) {
@@ -180,8 +190,8 @@ object DashboardConfigJsonSerializer {
     }
 
     private fun parsePage(obj: JSONObject): DashboardPage? {
-        val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: return null
-        val title = obj.optString("title", "").ifBlank { "صفحة مخصصة" }
+        val id = obj.optString("id", "").take(MAX_ID_CHARS).takeIf { it.isNotBlank() } ?: return null
+        val title = obj.optString("title", "").take(MAX_TITLE_CHARS).ifBlank { "صفحة مخصصة" }
         val rows = obj.optInt("rows", 2).coerceIn(1, 10)
         val columns = obj.optInt("columns", 3).coerceIn(1, 6)
         val autoColumns = obj.optBoolean("autoColumns", true)
@@ -190,7 +200,8 @@ object DashboardConfigJsonSerializer {
         val widgetsArray = obj.optJSONArray("widgets")
         val widgets = buildList {
             if (widgetsArray != null) {
-                for (i in 0 until widgetsArray.length()) {
+                val widgetCount = minOf(widgetsArray.length(), MAX_WIDGETS_PER_PAGE)
+                for (i in 0 until widgetCount) {
                     widgetsArray.optJSONObject(i)?.let { wObj ->
                         parseWidget(wObj)?.let(::add)
                     }
@@ -220,13 +231,13 @@ object DashboardConfigJsonSerializer {
     }
 
     private fun parseWidget(obj: JSONObject): WidgetConfig? {
-        val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: return null
-        val sensorId = obj.optString("sensorId", "")
+        val id = obj.optString("id", "").take(MAX_ID_CHARS).takeIf { it.isNotBlank() } ?: return null
+        val sensorId = obj.optString("sensorId", "").take(MAX_ID_CHARS)
         val customTitle = if (obj.has("customTitle") && !obj.isNull("customTitle")) {
-            obj.optString("customTitle").takeIf { it.isNotBlank() }
+            obj.optString("customTitle").take(MAX_CUSTOM_TITLE_CHARS).takeIf { it.isNotBlank() }
         } else null
         val customUnit = if (obj.has("customUnit") && !obj.isNull("customUnit")) {
-            obj.optString("customUnit").takeIf { it.isNotBlank() }
+            obj.optString("customUnit").take(MAX_CUSTOM_UNIT_CHARS).takeIf { it.isNotBlank() }
         } else null
         val colSpan = obj.optInt("colSpan", 1).coerceIn(1, 2)
         val style = obj.optJSONObject("style")?.let(::parseStyle) ?: WidgetStyle()
@@ -311,11 +322,12 @@ object DashboardConfigJsonSerializer {
         val zonesArray = obj.optJSONArray("zones")
         val zones = buildList {
             if (zonesArray != null) {
-                for (i in 0 until zonesArray.length()) {
+                val zoneCount = minOf(zonesArray.length(), MAX_ZONES_PER_WIDGET)
+                for (i in 0 until zoneCount) {
                     zonesArray.optJSONObject(i)?.let { z ->
                         val start = z.optDouble("startValue", Double.NaN).toFloat()
                         val end = z.optDouble("endValue", Double.NaN).toFloat()
-                        val color = z.optString("colorHex", "")
+                        val color = z.optString("colorHex", "").take(MAX_HEX_CHARS)
                         if (start.isFinite() && end.isFinite() && color.isNotBlank()) {
                             add(GaugeZone(start, end, color))
                         }
@@ -325,16 +337,20 @@ object DashboardConfigJsonSerializer {
         }
 
         val gradientEnd = if (obj.has("backgroundGradientEndHex") && !obj.isNull("backgroundGradientEndHex")) {
-            obj.optString("backgroundGradientEndHex").takeIf { it.isNotBlank() }
+            obj.optString("backgroundGradientEndHex").take(MAX_HEX_CHARS).takeIf { it.isNotBlank() }
         } else null
         val customCardColorHex = if (obj.has("customCardColorHex") && !obj.isNull("customCardColorHex")) {
-            obj.optString("customCardColorHex").takeIf { it.isNotBlank() }
+            obj.optString("customCardColorHex").take(MAX_HEX_CHARS).takeIf { it.isNotBlank() }
         } else null
         val numberFontStyle = enumValueOrDefault(obj.optString("numberFontStyle"), defaults.numberFontStyle)
         val needleThemeMode = enumValueOrDefault(obj.optString("needleThemeMode"), defaults.needleThemeMode)
         val scaleStep = if (obj.has("scaleStep") && !obj.isNull("scaleStep")) {
             obj.optDouble("scaleStep", Double.NaN).toFloat().takeIf { it.isFinite() && it > 0f }
         } else null
+
+        val parsedMin = finiteFloat(obj, "minValue", defaults.minValue)
+        val rawMax = finiteFloat(obj, "maxValue", defaults.maxValue)
+        val parsedMax = if (rawMax > parsedMin) rawMax else parsedMin + 1f
 
         val titleFontStyle = enumValueOrDefault(obj.optString("titleFontStyle"), defaults.titleFontStyle)
         return WidgetStyle(
@@ -347,20 +363,20 @@ object DashboardConfigJsonSerializer {
             unitStyle = obj.optJSONObject("unitStyle")?.let { parseTextStyle(it, defaults.unitStyle) }
                 ?: defaults.unitStyle,
             decimalPlaces = obj.optInt("decimalPlaces", defaults.decimalPlaces).coerceIn(0, 3),
-            calibrationOffset = obj.optDouble("calibrationOffset", defaults.calibrationOffset.toDouble()).toFloat(),
-            minValue = obj.optDouble("minValue", defaults.minValue.toDouble()).toFloat(),
-            maxValue = obj.optDouble("maxValue", defaults.maxValue.toDouble()).toFloat(),
+            calibrationOffset = finiteFloat(obj, "calibrationOffset", defaults.calibrationOffset).coerceIn(-10_000f, 10_000f),
+            minValue = parsedMin,
+            maxValue = parsedMax,
             pointerStyle = pointerStyle,
-            gaugeStartAngle = obj.optDouble("gaugeStartAngle", defaults.gaugeStartAngle.toDouble()).toFloat(),
-            gaugeSweepAngle = obj.optDouble("gaugeSweepAngle", defaults.gaugeSweepAngle.toDouble()).toFloat(),
-            gaugeTrackColorHex = obj.optString("gaugeTrackColorHex", defaults.gaugeTrackColorHex),
-            gaugeAccentColorHex = obj.optString("gaugeAccentColorHex", defaults.gaugeAccentColorHex),
-            pointerColorHex = obj.optString("pointerColorHex", defaults.pointerColorHex),
+            gaugeStartAngle = finiteFloat(obj, "gaugeStartAngle", defaults.gaugeStartAngle).coerceIn(-360f, 360f),
+            gaugeSweepAngle = finiteFloat(obj, "gaugeSweepAngle", defaults.gaugeSweepAngle).coerceIn(30f, 360f),
+            gaugeTrackColorHex = obj.optString("gaugeTrackColorHex", defaults.gaugeTrackColorHex).take(MAX_HEX_CHARS),
+            gaugeAccentColorHex = obj.optString("gaugeAccentColorHex", defaults.gaugeAccentColorHex).take(MAX_HEX_CHARS),
+            pointerColorHex = obj.optString("pointerColorHex", defaults.pointerColorHex).take(MAX_HEX_CHARS),
             zonesEnabled = obj.optBoolean("zonesEnabled", defaults.zonesEnabled),
             zones = zones,
-            backgroundColorHex = obj.optString("backgroundColorHex", defaults.backgroundColorHex),
+            backgroundColorHex = obj.optString("backgroundColorHex", defaults.backgroundColorHex).take(MAX_HEX_CHARS),
             backgroundGradientEndHex = gradientEnd,
-            borderColorHex = obj.optString("borderColorHex", defaults.borderColorHex),
+            borderColorHex = obj.optString("borderColorHex", defaults.borderColorHex).take(MAX_HEX_CHARS),
             cornerRadiusDp = obj.optInt("cornerRadiusDp", defaults.cornerRadiusDp).coerceIn(0, 36),
             showMin = obj.optBoolean("showMin", defaults.showMin),
             showMax = obj.optBoolean("showMax", defaults.showMax),
@@ -375,19 +391,13 @@ object DashboardConfigJsonSerializer {
             fullCardAlertFill = obj.optBoolean("fullCardAlertFill", defaults.fullCardAlertFill),
             titleFontStyle = titleFontStyle,
             useScaleX1000 = obj.optBoolean("useScaleX1000", defaults.useScaleX1000),
-            scaleNumberSizeSp = obj.optDouble("scaleNumberSizeSp", defaults.scaleNumberSizeSp.toDouble())
-                .toFloat().coerceIn(6f, 16f),
-            gaugeThicknessScale = obj.optDouble("gaugeThicknessScale", defaults.gaugeThicknessScale.toDouble())
-                .toFloat().coerceIn(0.55f, 1.85f),
-            gaugeVisualScale = obj.optDouble("gaugeVisualScale", defaults.gaugeVisualScale.toDouble())
-                .toFloat().coerceIn(0.70f, 1.25f),
-            statsFontSizeSp = obj.optDouble("statsFontSizeSp", defaults.statsFontSizeSp.toDouble())
-                .toFloat().coerceIn(9f, 20f),
-            cardHeightScale = obj.optDouble("cardHeightScale", defaults.cardHeightScale.toDouble())
-                .toFloat().coerceIn(0.75f, 1.60f),
+            scaleNumberSizeSp = finiteFloat(obj, "scaleNumberSizeSp", defaults.scaleNumberSizeSp).coerceIn(6f, 16f),
+            gaugeThicknessScale = finiteFloat(obj, "gaugeThicknessScale", defaults.gaugeThicknessScale).coerceIn(0.55f, 1.85f),
+            gaugeVisualScale = finiteFloat(obj, "gaugeVisualScale", defaults.gaugeVisualScale).coerceIn(0.70f, 1.25f),
+            statsFontSizeSp = finiteFloat(obj, "statsFontSizeSp", defaults.statsFontSizeSp).coerceIn(9f, 20f),
+            cardHeightScale = finiteFloat(obj, "cardHeightScale", defaults.cardHeightScale).coerceIn(0.75f, 1.60f),
             dynamicColorMorphing = obj.optBoolean("dynamicColorMorphing", defaults.dynamicColorMorphing),
-            borderOpacity = obj.optDouble("borderOpacity", defaults.borderOpacity.toDouble())
-                .toFloat().coerceIn(0f, 1f)
+            borderOpacity = finiteFloat(obj, "borderOpacity", defaults.borderOpacity).coerceIn(0f, 1f)
         )
     }
 
@@ -400,8 +410,8 @@ object DashboardConfigJsonSerializer {
     }
 
     private fun parseTextStyle(obj: JSONObject, fallback: TextElementStyle): TextElementStyle = TextElementStyle(
-        colorHex = obj.optString("colorHex", fallback.colorHex),
-        fontSizeSp = obj.optDouble("fontSizeSp", fallback.fontSizeSp.toDouble()).toFloat().coerceIn(8f, 64f),
+        colorHex = obj.optString("colorHex", fallback.colorHex).take(MAX_HEX_CHARS),
+        fontSizeSp = finiteFloat(obj, "fontSizeSp", fallback.fontSizeSp).coerceIn(8f, 64f),
         isBold = obj.optBoolean("isBold", fallback.isBold),
         isItalic = obj.optBoolean("isItalic", fallback.isItalic),
         placement = enumValueOrDefault(obj.optString("placement"), fallback.placement)
@@ -436,6 +446,12 @@ object DashboardConfigJsonSerializer {
             toneType = enumValueOrDefault(obj.optString("toneType"), defaults.toneType),
             cooldownSeconds = obj.optInt("cooldownSeconds", defaults.cooldownSeconds).coerceIn(1, 120)
         )
+    }
+
+    private fun finiteFloat(obj: JSONObject, key: String, fallback: Float): Float {
+        if (!obj.has(key) || obj.isNull(key)) return fallback
+        val value = obj.optDouble(key, fallback.toDouble()).toFloat()
+        return if (value.isFinite()) value else fallback
     }
 
     private inline fun <reified T : Enum<T>> enumValueOrDefault(name: String, defaultValue: T): T =

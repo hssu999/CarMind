@@ -12,6 +12,7 @@ import com.hussain.carmind.domain.ai.EmergencyCaptureRecord
 import com.hussain.carmind.domain.ai.EmergencyCaptureStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,7 @@ interface AiReportRepository {
     suspend fun markEmergencyCaptureSent(captureId: Long, reportId: Long)
     suspend fun deleteEmergencyCapture(captureId: Long)
     suspend fun getPendingEmergencyCaptures(): List<EmergencyCaptureRecord>
+    fun release() {}
 }
 
 class SqliteAiReportRepository(
@@ -165,8 +167,8 @@ class SqliteAiReportRepository(
                     arrayOf(captureId.toString())
                 )
             }
-            if (!audioPathToDelete.isNullOrBlank()) {
-                runCatching { File(audioPathToDelete!!).delete() }
+            audioPathToDelete?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { File(path).delete() }
             }
             _emergencyCaptures.value = queryAllCapturesInternal()
         }
@@ -263,6 +265,10 @@ class SqliteAiReportRepository(
             createdAtMs = getLong(getColumnIndexOrThrow("created_at_ms")),
             status = AiReportStatus.fromStored(getString(getColumnIndexOrThrow("status")))
         )
+    }
+
+    override fun release() {
+        repoScope.cancel()
     }
 
     private fun Cursor.toEmergencyCaptureRecord(): EmergencyCaptureRecord {

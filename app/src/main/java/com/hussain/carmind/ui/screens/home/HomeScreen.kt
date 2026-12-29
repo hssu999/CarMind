@@ -76,7 +76,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -592,7 +594,9 @@ fun HomeScreen(
         }
 
         if (showThemeStudioDialog) {
-            val isWideForDialog = homeContext.resources.configuration.screenWidthDp >= 600
+            val density = LocalDensity.current
+            val windowInfo = LocalWindowInfo.current
+            val isWideForDialog = with(density) { windowInfo.containerSize.width.toDp() >= 600.dp }
             ThemeStudioDialog(
                 preferences = uiState.preferences,
                 isSportModeActive = uiState.sportMode.isActive,

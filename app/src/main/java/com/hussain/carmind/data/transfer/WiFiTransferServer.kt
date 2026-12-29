@@ -4,6 +4,7 @@ import com.hussain.carmind.core.coroutines.DispatcherProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -53,6 +55,7 @@ class WiFiTransferServer(
     private val dispatcherProvider: DispatcherProvider
 ) {
     private val serverMutex = Mutex()
+    private val clientSemaphore = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val scope = CoroutineScope(SupervisorJob() + dispatcherProvider.io)
 
     private val _state = MutableStateFlow<WiFiTransferState>(WiFiTransferState.Inactive)
@@ -177,6 +180,11 @@ class WiFiTransferServer(
         }
     }
 
+    fun release() {
+        stopLocked(emitStoppedReason = null)
+        scope.cancel()
+    }
+
     private fun stopLocked(emitStoppedReason: String?) {
         autoStopJob?.cancel()
         autoStopJob = null
@@ -216,8 +224,16 @@ class WiFiTransferServer(
                 if (socket.isClosed) break else continue
             }
 
+            if (!clientSemaphore.tryAcquire()) {
+                runCatching { client.close() }
+                continue
+            }
             scope.launch {
-                handleClient(client)
+                try {
+                    handleClient(client)
+                } finally {
+                    clientSemaphore.release()
+                }
             }
         }
     }
@@ -227,10 +243,30 @@ class WiFiTransferServer(
             client.soTimeout = CLIENT_SO_TIMEOUT_MS
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
             val requestLine = reader.readLine() ?: return
-            // Drain remaining request headers until blank line
-            while (true) {
+            if (requestLine.length > MAX_REQUEST_LINE_CHARS) {
+                writeResponse(
+                    socket = client,
+                    statusLine = "HTTP/1.1 414 URI Too Long",
+                    contentType = "text/plain; charset=utf-8",
+                    bodyBytes = "URI Too Long".toByteArray(Charsets.UTF_8)
+                )
+                return
+            }
+            // Drain remaining request headers until blank line (strictly bounded)
+            var headerLines = 0
+            while (headerLines < MAX_HEADER_LINES) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
+                headerLines++
+            }
+            if (headerLines >= MAX_HEADER_LINES) {
+                writeResponse(
+                    socket = client,
+                    statusLine = "HTTP/1.1 431 Request Header Fields Too Large",
+                    contentType = "text/plain; charset=utf-8",
+                    bodyBytes = "Header Too Large".toByteArray(Charsets.UTF_8)
+                )
+                return
             }
 
             val parts = requestLine.trim().split(' ')
@@ -426,5 +462,8 @@ class WiFiTransferServer(
         private val CANDIDATE_PORTS = intArrayOf(8765, 8766, 8767, 8768, 8769, 8770, 8771, 8772, 8775)
         private const val AUTO_STOP_DURATION_SECONDS = 10 * 60
         private const val CLIENT_SO_TIMEOUT_MS = 5_000
+        private const val MAX_CONCURRENT_CLIENTS = 8
+        private const val MAX_REQUEST_LINE_CHARS = 2048
+        private const val MAX_HEADER_LINES = 64
     }
 }

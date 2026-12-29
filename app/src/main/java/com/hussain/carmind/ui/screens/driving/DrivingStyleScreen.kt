@@ -78,7 +78,9 @@ fun DrivingStyleScreen(
     var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
 
     val customRange = remember(customStartMs, customEndMs) {
-        if (customStartMs != null && customEndMs != null) customStartMs!! to customEndMs!! else null
+        val start = customStartMs
+        val end = customEndMs
+        if (start != null && end != null) start to end else null
     }
 
     val filteredTrips = remember(uiState.tripsState.trips, selectedFilter, customRange) {

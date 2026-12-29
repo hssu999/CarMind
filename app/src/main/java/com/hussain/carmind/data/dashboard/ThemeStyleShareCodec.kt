@@ -41,6 +41,12 @@ data class ThemeStylePackage(
 
 object ThemeStyleShareCodec {
 
+    const val MAX_RAW_JSON_BYTES = 512 * 1024
+    const val MAX_QR_PAYLOAD_CHARS = 16_384
+    const val MAX_INFLATED_BYTES = 512 * 1024
+    private const val MAX_PACKAGE_NAME_CHARS = 80
+    private const val MAX_THEME_ID_CHARS = 64
+
     fun toJson(pkg: ThemeStylePackage): String {
         val root = JSONObject().apply {
             put("schema", ThemeStylePackage.SCHEMA_ID)
@@ -74,6 +80,9 @@ object ThemeStyleShareCodec {
     }
 
     fun fromJson(rawJson: String): Result<ThemeStylePackage> = runCatching {
+        require(rawJson.toByteArray(Charsets.UTF_8).size <= MAX_RAW_JSON_BYTES) {
+            "حجم ملف الثيم يتجاوز الحد المسموح (512 KB)."
+        }
         val root = JSONObject(rawJson)
         val schema = root.optString("schema", "")
         val hasKnownContent = root.has("themeId") || root.has("customTheme") ||
@@ -94,8 +103,8 @@ object ThemeStyleShareCodec {
 
         val pkg = ThemeStylePackage(
             formatVersion = root.optInt("v", ThemeStylePackage.CURRENT_FORMAT_VERSION),
-            packageName = root.optString("name", "").trim().ifBlank { "ثيم مستورد" },
-            selectedThemeId = root.optString("themeId", "").trim().takeIf { it.isNotEmpty() },
+            packageName = root.optString("name", "").trim().take(MAX_PACKAGE_NAME_CHARS).ifBlank { "ثيم مستورد" },
+            selectedThemeId = root.optString("themeId", "").trim().take(MAX_THEME_ID_CHARS).takeIf { it.isNotEmpty() },
             customThemeConfig = customTheme,
             appFontStyle = root.optString("appFont", "").takeIf { it.isNotBlank() }?.let { raw ->
                 TitleFontStyle.entries.firstOrNull { it.name == raw }
@@ -133,6 +142,9 @@ object ThemeStyleShareCodec {
 
     fun decodeFromQr(payload: String): Result<ThemeStylePackage> = runCatching {
         val trimmed = payload.trim()
+        require(trimmed.length <= MAX_QR_PAYLOAD_CHARS) {
+            "حجم رمز QR يتجاوز الحد المسموح."
+        }
         require(trimmed.startsWith(ThemeStylePackage.QR_PREFIX)) {
             "رمز QR لا يخص ثيمات CarMind."
         }
@@ -163,12 +175,17 @@ object ThemeStyleShareCodec {
         val inflater = Inflater()
         try {
             inflater.setInput(input)
-            val out = ByteArrayOutputStream(input.size * 2)
+            val out = ByteArrayOutputStream(minOf(input.size * 2, MAX_INFLATED_BYTES))
             val buf = ByteArray(1024)
+            var total = 0
             while (!inflater.finished()) {
                 val count = inflater.inflate(buf)
                 if (count == 0) {
                     if (inflater.needsInput() || inflater.needsDictionary()) break
+                }
+                total += count
+                if (total > MAX_INFLATED_BYTES) {
+                    throw IllegalArgumentException("البيانات المضغوطة داخل QR تتجاوز الحد الآمن (512 KB).")
                 }
                 out.write(buf, 0, count)
             }

@@ -71,7 +71,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hussain.carmind.data.dashboard.ThemeStylePackage
@@ -1063,7 +1065,9 @@ fun DashboardScreen(
     }
 
     if (showThemeStudioDialog) {
-        val isWideForDialog = dashboardContext.resources.configuration.screenWidthDp >= 600
+        val density = LocalDensity.current
+        val windowInfo = LocalWindowInfo.current
+        val isWideForDialog = with(density) { windowInfo.containerSize.width.toDp() >= 600.dp }
         ThemeStudioDialog(
             preferences = uiState.preferences,
             isSportModeActive = uiState.sportMode.isActive,

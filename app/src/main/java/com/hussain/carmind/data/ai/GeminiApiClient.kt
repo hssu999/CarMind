@@ -81,12 +81,11 @@ class GeminiApiClient(
 
                 do {
                     pageGuard++
-                    val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
                     val tokenParam = pageToken?.takeIf { it.isNotBlank() }?.let {
                         "&pageToken=${URLEncoder.encode(it, "UTF-8")}"
                     }.orEmpty()
-                    val endpoint = "$BASE_URL/models?pageSize=200&key=$encodedKey$tokenParam"
-                    val rawBody = executeGet(endpoint)
+                    val endpoint = "$BASE_URL/models?pageSize=200$tokenParam"
+                    val rawBody = executeGet(endpoint, apiKey = cleanKey)
                     val json = JSONObject(rawBody)
                     val arr = json.optJSONArray("models") ?: JSONArray()
                     for (i in 0 until arr.length()) {
@@ -528,8 +527,7 @@ class GeminiApiClient(
         }
 
         val encodedModel = URLEncoder.encode(modelId, "UTF-8")
-        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-        val endpoint = "$BASE_URL/models/$encodedModel:generateContent?key=$encodedKey"
+        val endpoint = "$BASE_URL/models/$encodedModel:generateContent"
 
         val partsArr = JSONArray().apply {
             put(JSONObject().put("text", promptText))
@@ -738,8 +736,7 @@ class GeminiApiClient(
         isConnectionTest: Boolean
     ): String {
         val encodedModel = URLEncoder.encode(modelId, "UTF-8")
-        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-        val endpoint = "$BASE_URL/models/$encodedModel:generateContent?key=$encodedKey"
+        val endpoint = "$BASE_URL/models/$encodedModel:generateContent"
 
         fun buildRequestJson(includeThinkingConfig: Boolean): String {
             val genConfig = JSONObject().apply {
@@ -768,6 +765,7 @@ class GeminiApiClient(
             executePostJson(
                 urlString = endpoint,
                 jsonBody = buildRequestJson(includeThinkingConfig = hasThinkingConfig),
+                apiKey = apiKey,
                 connectTimeoutMs = connectTimeoutMs,
                 readTimeoutMs = readTimeoutMs
             )
@@ -779,6 +777,7 @@ class GeminiApiClient(
             executePostJson(
                 urlString = endpoint,
                 jsonBody = buildRequestJson(includeThinkingConfig = false),
+                apiKey = apiKey,
                 connectTimeoutMs = connectTimeoutMs,
                 readTimeoutMs = readTimeoutMs
             )
@@ -845,7 +844,7 @@ class GeminiApiClient(
         return result
     }
 
-    private fun executeGet(urlString: String): String {
+    private fun executeGet(urlString: String, apiKey: String): String {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -853,6 +852,7 @@ class GeminiApiClient(
                 connectTimeout = 15_000
                 readTimeout = 25_000
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
             handleHttpResponse(conn)
         } catch (e: GeminiApiException) {
@@ -880,6 +880,7 @@ class GeminiApiClient(
     private fun executePostJson(
         urlString: String,
         jsonBody: String,
+        apiKey: String,
         connectTimeoutMs: Int = 20_000,
         readTimeoutMs: Int
     ): String {
@@ -894,6 +895,7 @@ class GeminiApiClient(
                 setFixedLengthStreamingMode(bodyBytes.size)
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
             conn.outputStream.use { out ->
                 out.write(bodyBytes)
@@ -959,9 +961,14 @@ class GeminiApiClient(
         BufferedInputStream(input).use { bis ->
             val baos = ByteArrayOutputStream()
             val buffer = ByteArray(4096)
+            var total = 0
             while (true) {
                 val read = bis.read(buffer)
                 if (read <= 0) break
+                total += read
+                if (total > MAX_RESPONSE_BYTES) {
+                    throw GeminiApiException("استجابة الخادم تجاوزت الحد الأقصى المسموح.")
+                }
                 baos.write(buffer, 0, read)
             }
             baos.toString(Charsets.UTF_8.name())
@@ -979,6 +986,7 @@ class GeminiApiClient(
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
         private const val TEST_MAX_OUTPUT_TOKENS = 1024
         private const val REPORT_MAX_OUTPUT_TOKENS = 4096
+        private const val MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
         private val EXCLUDED_MODEL_SUBSTRINGS = listOf(
             "imagen",

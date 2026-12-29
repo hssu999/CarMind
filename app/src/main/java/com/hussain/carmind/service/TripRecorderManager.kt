@@ -70,7 +70,7 @@ class TripRecorderManager(
     private val engineProvider: (ObdEngineMode) -> ObdEngine,
     private val tripRepository: TripRepository,
     private val vehicleRepository: VehicleRepository,
-    private val criticalVoiceAlertManager: CriticalVoiceAlertManager,
+    private val criticalVoiceAlertManager: CriticalVoiceAlertManager? = null,
     private val dispatcherProvider: DispatcherProvider,
     private val gpsTripTracker: GpsTripTracker? = null,
     private val conditionalAlertEngine: ConditionalAlertEngine? = null,
@@ -145,7 +145,7 @@ class TripRecorderManager(
                 TickBundle(conn, tel, unsupported, prefs)
             }.collect { (conn, tel, unsupported, prefs) ->
                 val isConnected = conn is ObdConnectionState.Connected
-                criticalVoiceAlertManager.evaluateTelemetry(
+                criticalVoiceAlertManager?.evaluateTelemetry(
                     telemetry = tel,
                     isConnected = isConnected,
                     preferences = prefs
@@ -217,7 +217,33 @@ class TripRecorderManager(
         preferences: CarMindPreferences
     ) {
         val nowMs = clockMillis()
+        var pendingFinalizeEvent: String? = null
         sessionMutex.withLock {
+            // Wall-clock guard: finalize any stale trip across Android Doze / overnight ignition-OFF gaps
+            val staleCheckSession = activeSession
+            if (staleCheckSession != null) {
+                val anchorMs = if (staleCheckSession.phase == TripRecorderPhase.PAUSED_WAITING_RESUME &&
+                    staleCheckSession.pausedAtMs > 0L
+                ) {
+                    staleCheckSession.pausedAtMs
+                } else {
+                    staleCheckSession.lastActiveTimeMs
+                }
+                val elapsedGapMs = (nowMs - anchorMs).coerceAtLeast(0L)
+                if (elapsedGapMs >= effectiveResumeGraceMs(preferences)) {
+                    graceTimerJob?.cancel()
+                    graceTimerJob = null
+                    activeSession = null
+                    lastLiveSampleTs = -1L
+                    engineOffZeroSinceMs = 0L
+                    pendingFinalizeEvent = finalizeSessionLocked(
+                        session = staleCheckSession,
+                        preferences = preferences,
+                        manual = false
+                    )
+                }
+            }
+
             if (!isConnected) {
                 engineOffZeroSinceMs = 0L
                 val session = activeSession
@@ -324,6 +350,12 @@ class TripRecorderManager(
                 publishLiveStateLocked(existing, preferences)
             }
         }
+        pendingFinalizeEvent?.let { _tripEvents.tryEmit(it) }
+    }
+
+    private fun effectiveResumeGraceMs(preferences: CarMindPreferences): Long {
+        val configuredMs = preferences.tripResumeGraceMinutes.coerceAtLeast(1) * 60_000L
+        return configuredMs.coerceAtMost(MAX_OFFLINE_RESUME_GAP_MS).coerceAtLeast(10_000L)
     }
 
     private fun transitionToPausedLocked(
@@ -335,16 +367,15 @@ class TripRecorderManager(
         session.phase = TripRecorderPhase.PAUSED_WAITING_RESUME
         session.pausedAtMs = nowMs
         gpsTripTracker?.stopTracking()
-        val graceSec = (preferences.tripResumeGraceMinutes * 60).coerceAtLeast(10)
+        val graceMs = effectiveResumeGraceMs(preferences)
+        val graceSec = (graceMs / 1_000L).toInt().coerceAtLeast(10)
         session.resumeCountdownSeconds = graceSec
         publishLiveStateLocked(session, preferences)
 
         graceTimerJob?.cancel()
         graceTimerJob = scope.launch {
-            var remaining = graceSec
-            while (isActive && remaining > 0) {
+            while (isActive) {
                 delay(1_000L)
-                remaining--
                 val shouldFinalize = sessionMutex.withLock {
                     val current = activeSession
                     if (current == null || current !== session ||
@@ -352,9 +383,12 @@ class TripRecorderManager(
                     ) {
                         return@withLock false
                     }
+                    val currentGraceMs = effectiveResumeGraceMs(preferencesFlow.value)
+                    val elapsedMs = (clockMillis() - current.pausedAtMs).coerceAtLeast(0L)
+                    val remaining = (((currentGraceMs - elapsedMs) + 999L) / 1_000L).toInt().coerceAtLeast(0)
                     current.resumeCountdownSeconds = remaining
                     publishLiveStateLocked(current, preferencesFlow.value)
-                    remaining <= 0
+                    elapsedMs >= currentGraceMs || remaining <= 0
                 }
                 if (shouldFinalize) {
                     val msg = sessionMutex.withLock {
@@ -985,6 +1019,7 @@ class TripRecorderManager(
         private const val START_RPM_THRESHOLD = 300
         private const val STOP_RPM_THRESHOLD = 150
         private const val ENGINE_OFF_CONFIRM_MS = 4_000L
+        internal const val MAX_OFFLINE_RESUME_GAP_MS = 20L * 60_000L // Hard 20-minute ceiling across ignition-OFF/standby gaps
         private const val SAMPLE_INTERVAL_MS = 3_000L
         private const val MAX_TRIP_SAMPLES = 6_000
         private const val MAX_ROUTE_POINTS = 6_000

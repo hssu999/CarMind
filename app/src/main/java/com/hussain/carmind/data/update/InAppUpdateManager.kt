@@ -21,12 +21,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 
@@ -34,7 +38,8 @@ data class AppUpdateReleaseInfo(
     val versionCode: Int,
     val versionName: String,
     val apkUrl: String,
-    val releaseNotes: String = ""
+    val releaseNotes: String = "",
+    val sha256Checksum: String? = null
 )
 
 sealed interface OtaUpdateState {
@@ -101,10 +106,8 @@ class InAppUpdateManager(
             _state.value = OtaUpdateState.Error("أدخل رابط ملف version.json أو مستودع التحديثات أولاً.")
             return
         }
-        val parsedUri = runCatching { URI(trimmedUrl) }.getOrNull()
-        val scheme = parsedUri?.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") {
-            _state.value = OtaUpdateState.Error("رابط التحديث غير صالح؛ يجب أن يبدأ بـ https:// أو http://.")
+        if (!isHttpsUrl(trimmedUrl)) {
+            _state.value = OtaUpdateState.Error("رابط التحديث غير آمن؛ يجب أن يبدأ بـ https:// فقط.")
             return
         }
 
@@ -150,6 +153,21 @@ class InAppUpdateManager(
             )
             return
         }
+        if (!isHttpsUrl(release.apkUrl)) {
+            _state.value = OtaUpdateState.Error(
+                messageArabic = "رابط تحميل التحديث غير آمن؛ يجب أن يستخدم https:// فقط.",
+                release = release
+            )
+            return
+        }
+        val expectedSha256 = release.sha256Checksum?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        if (expectedSha256 != null && !isValidSha256Hex(expectedSha256)) {
+            _state.value = OtaUpdateState.Error(
+                messageArabic = "بصمة SHA-256 في ملف التحديث غير صالحة.",
+                release = release
+            )
+            return
+        }
 
         activeJobRef.getAndSet(null)?.cancel()
         val job = managerScope.launch {
@@ -177,7 +195,7 @@ class InAppUpdateManager(
                     finalApk.delete()
                 }
 
-                downloadApkToFileOnIo(
+                val actualSha256 = downloadApkToFileOnIo(
                     apkUrl = release.apkUrl,
                     targetTempFile = tempFile,
                     release = release
@@ -187,6 +205,23 @@ class InAppUpdateManager(
                 if (!tempFile.exists() || tempFile.length() <= 0L) {
                     throw IOException("Downloaded APK file is empty")
                 }
+
+                // 1. Optional SHA-256 checksum integrity check (constant-time byte comparison)
+                if (expectedSha256 != null && !sha256MatchesConstantTime(actualSha256, expectedSha256)) {
+                    throw SecurityException("فشل التحقق من بصمة SHA-256 لملف التحديث — تم إلغاء التثبيت حمايةً لجهازك.")
+                }
+
+                // 2. Mandatory APK package name, anti-downgrade, and signing certificate check
+                val (currentCode, _) = readInstalledVersionSafely()
+                val verificationError = ApkSignatureVerifier.verifyDownloadedApk(
+                    context = appContext,
+                    apkFile = tempFile,
+                    minVersionCode = currentCode.toLong()
+                )
+                if (verificationError != null) {
+                    throw SecurityException(verificationError)
+                }
+
                 if (!tempFile.renameTo(finalApk)) {
                     tempFile.copyTo(finalApk, overwrite = true)
                     tempFile.delete()
@@ -328,54 +363,13 @@ class InAppUpdateManager(
     private fun parseVersionJson(
         rawJson: String,
         baseManifestUrl: String
-    ): AppUpdateReleaseInfo {
-        val json = JSONObject(rawJson)
-        val versionCode = when {
-            json.has("versionCode") -> json.optInt("versionCode", -1)
-            json.has("version_code") -> json.optInt("version_code", -1)
-            else -> -1
-        }
-        if (versionCode <= 0) {
-            throw IOException("حقل versionCode غير موجود أو غير صالح في version.json.")
-        }
-
-        val versionName = json.optString("versionName", "")
-            .ifBlank { json.optString("version_name", "") }
-            .ifBlank { versionCode.toString() }
-            .trim()
-
-        val rawApkUrl = json.optString("apkUrl", "")
-            .ifBlank { json.optString("apk_url", "") }
-            .ifBlank { json.optString("downloadUrl", "") }
-            .ifBlank { json.optString("download_url", "") }
-            .ifBlank { json.optString("url", "") }
-            .trim()
-
-        val resolvedApkUrl = if (rawApkUrl.isNotBlank()) {
-            runCatching { URI(baseManifestUrl).resolve(rawApkUrl).toString() }.getOrDefault(rawApkUrl)
-        } else {
-            ""
-        }
-
-        val notes = json.optString("releaseNotes", "")
-            .ifBlank { json.optString("release_notes", "") }
-            .ifBlank { json.optString("notes", "") }
-            .ifBlank { json.optString("changelog", "") }
-            .trim()
-
-        return AppUpdateReleaseInfo(
-            versionCode = versionCode,
-            versionName = versionName,
-            apkUrl = resolvedApkUrl,
-            releaseNotes = notes
-        )
-    }
+    ): AppUpdateReleaseInfo = parseVersionJsonManifest(rawJson, baseManifestUrl)
 
     private suspend fun downloadApkToFileOnIo(
         apkUrl: String,
         targetTempFile: File,
         release: AppUpdateReleaseInfo
-    ) = withContext(dispatcherProvider.io) {
+    ): String = withContext(dispatcherProvider.io) {
         val conn = openConnectionWithRedirects(
             initialUrl = apkUrl,
             acceptHeader = "application/vnd.android.package-archive, application/octet-stream, */*",
@@ -389,6 +383,11 @@ class InAppUpdateManager(
             }
 
             val totalBytes = conn.contentLengthLong
+            if (totalBytes > MAX_APK_BYTES) {
+                throw IOException("حجم ملف التحديث يتجاوز الحد الأقصى المسموح (250 MB).")
+            }
+
+            val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
             var lastReportedPct = -1
             var lastReportMs = 0L
@@ -400,8 +399,12 @@ class InAppUpdateManager(
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
-                        output.write(buffer, 0, read)
                         downloaded += read
+                        if (downloaded > MAX_APK_BYTES) {
+                            throw IOException("حجم ملف التحديث يتجاوز الحد الأقصى المسموح (250 MB).")
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
 
                         val pct = if (totalBytes > 0L) {
                             ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
@@ -423,6 +426,7 @@ class InAppUpdateManager(
                     output.flush()
                 }
             }
+            digest.digest().toHexLower()
         } finally {
             conn.disconnect()
         }
@@ -443,7 +447,21 @@ class InAppUpdateManager(
             if (code !in 200..299) {
                 throw IOException("HTTP $code من الخادم.")
             }
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_MANIFEST_BYTES) {
+                        throw IOException("حجم ملف version.json يتجاوز الحد الأقصى المسموح (512 KB).")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         } finally {
             conn.disconnect()
         }
@@ -457,13 +475,16 @@ class InAppUpdateManager(
     ): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(MAX_REDIRECTS) {
+            if (!isHttpsUrl(currentUrl)) {
+                throw SecurityException("تم رفض الاتصال غير المشفّر؛ يُسمح بروابط https:// فقط.")
+            }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 setRequestProperty("Accept", acceptHeader)
-                setRequestProperty("User-Agent", "CarMind-Updater/1.2 (Android)")
+                setRequestProperty("User-Agent", "CarMind-Updater/1.6 (Android)")
             }
             val code = conn.responseCode
             if (code in REDIRECT_STATUS_CODES) {
@@ -472,7 +493,11 @@ class InAppUpdateManager(
                 if (location.isBlank()) {
                     throw IOException("إعادة توجيه HTTP غير مكتملة من الخادم.")
                 }
-                currentUrl = URI(currentUrl).resolve(location).toString()
+                val resolved = URI(currentUrl).resolve(location).toString()
+                if (!isHttpsUrl(resolved)) {
+                    throw SecurityException("تم حظر إعادة التوجيه إلى رابط HTTP غير مشفّر.")
+                }
+                currentUrl = resolved
             } else {
                 return conn
             }
@@ -548,11 +573,216 @@ class InAppUpdateManager(
         private const val APK_CONNECT_TIMEOUT_MS = 15_000
         private const val APK_READ_TIMEOUT_MS = 30_000
         private const val MAX_REDIRECTS = 6
+        private const val MAX_MANIFEST_BYTES = 512 * 1024
+        private const val MAX_APK_BYTES = 250L * 1024 * 1024
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
         private val GITHUB_REPO_REGEX = Regex(
-            "^https?://(?:www\\.)?github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:/releases.*|/tree.*|\\.git|/)?$",
+            "^https://(?:www\\.)?github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:/releases.*|/tree.*|\\.git|/)?$",
             RegexOption.IGNORE_CASE
         )
+
+        fun isHttpsUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase(Locale.US)
+            val host = uri.host
+            return scheme == "https" && !host.isNullOrBlank()
+        }
+
+        fun isValidSha256Hex(raw: String): Boolean =
+            SHA256_HEX_REGEX.matches(raw.trim().lowercase(Locale.US))
+
+        fun sha256MatchesConstantTime(actualHex: String, expectedHex: String): Boolean {
+            val a = actualHex.trim().lowercase(Locale.US).toByteArray(Charsets.US_ASCII)
+            val e = expectedHex.trim().lowercase(Locale.US).toByteArray(Charsets.US_ASCII)
+            return a.size == e.size && MessageDigest.isEqual(a, e)
+        }
+
+        fun computeSha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(8 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            return digest.digest().toHexLower()
+        }
+
+        fun parseVersionJsonManifest(
+            rawJson: String,
+            baseManifestUrl: String
+        ): AppUpdateReleaseInfo {
+            val json = JSONObject(rawJson)
+            val versionCode = when {
+                json.has("versionCode") -> json.optInt("versionCode", -1)
+                json.has("version_code") -> json.optInt("version_code", -1)
+                else -> -1
+            }
+            if (versionCode <= 0) {
+                throw IOException("حقل versionCode غير موجود أو غير صالح في version.json.")
+            }
+
+            val versionName = json.optString("versionName", "")
+                .ifBlank { json.optString("version_name", "") }
+                .ifBlank { versionCode.toString() }
+                .trim()
+                .take(48)
+
+            val rawApkUrl = json.optString("apkUrl", "")
+                .ifBlank { json.optString("apk_url", "") }
+                .ifBlank { json.optString("downloadUrl", "") }
+                .ifBlank { json.optString("download_url", "") }
+                .ifBlank { json.optString("url", "") }
+                .trim()
+
+            val resolvedApkUrl = if (rawApkUrl.isNotBlank()) {
+                runCatching { URI(baseManifestUrl).resolve(rawApkUrl).toString() }.getOrDefault(rawApkUrl)
+            } else {
+                ""
+            }
+            if (resolvedApkUrl.isNotBlank() && !isHttpsUrl(resolvedApkUrl)) {
+                throw SecurityException("رابط apkUrl في version.json غير آمن؛ يجب أن يبدأ بـ https:// فقط.")
+            }
+
+            val rawChecksum = json.optString("sha256", "")
+                .ifBlank { json.optString("apkSha256", "") }
+                .ifBlank { json.optString("apk_sha256", "") }
+                .ifBlank { json.optString("sha256Checksum", "") }
+                .trim()
+                .lowercase(Locale.US)
+            val normalizedChecksum = if (rawChecksum.isNotEmpty()) {
+                if (!isValidSha256Hex(rawChecksum)) {
+                    throw IOException("صيغة بصمة sha256 في version.json غير صالحة (يجب أن تكون 64 رمزاً سداسياً).")
+                }
+                rawChecksum
+            } else {
+                null
+            }
+
+            val notes = json.optString("releaseNotes", "")
+                .ifBlank { json.optString("release_notes", "") }
+                .ifBlank { json.optString("notes", "") }
+                .ifBlank { json.optString("changelog", "") }
+                .trim()
+                .take(4_000)
+
+            return AppUpdateReleaseInfo(
+                versionCode = versionCode,
+                versionName = versionName,
+                apkUrl = resolvedApkUrl,
+                releaseNotes = notes,
+                sha256Checksum = normalizedChecksum
+            )
+        }
+    }
+}
+
+private fun ByteArray.toHexLower(): String {
+    val hexChars = "0123456789abcdef"
+    val out = CharArray(size * 2)
+    for (i in indices) {
+        val v = this[i].toInt() and 0xFF
+        out[i * 2] = hexChars[v ushr 4]
+        out[i * 2 + 1] = hexChars[v and 0x0F]
+    }
+    return String(out)
+}
+
+/**
+ * Verifies downloaded APK package identity, anti-downgrade versionCode, and signing certificate
+ * SHA-256 match against the currently installed CarMind app before handing off to the installer.
+ */
+object ApkSignatureVerifier {
+
+    fun verifyDownloadedApk(
+        context: Context,
+        apkFile: File,
+        minVersionCode: Long
+    ): String? {
+        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
+            return "ملف التحديث غير موجود أو فارغ."
+        }
+        val pm = context.packageManager
+        val installedDigests = readInstalledSignerDigests(pm, context.packageName)
+        if (installedDigests.isEmpty()) {
+            return "تعذّر قراءة شهادة توقيع النسخة المثبّتة للتحقق من التحديث."
+        }
+
+        val archiveInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull() ?: return "ملف التحديث تالف أو ليس حزمة Android APK صالحة."
+
+        if (archiveInfo.packageName != context.packageName) {
+            return "معرّف الحزمة داخل ملف التحديث لا يطابق CarMind — تم الحظر لأسباب أمنية."
+        }
+
+        val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+        if (archiveVersionCode < minVersionCode) {
+            return "تم رفض التحديث لأنه أقدم من الإصدار المثبّت حالياً (حماية من التراجع)."
+        }
+
+        val archiveDigests = extractSignerDigests(archiveInfo)
+        if (archiveDigests.isEmpty()) {
+            return "ملف التحديث لا يحتوي على شهادة توقيع صالحة."
+        }
+        val matched = archiveDigests.any { it in installedDigests }
+        if (!matched) {
+            return "شهادة توقيع التحديث لا تطابق توقيع التطبيق الأصلي — تم رفض التثبيت!"
+        }
+        return null
+    }
+
+    private fun readInstalledSignerDigests(pm: PackageManager, packageName: String): Set<String> =
+        runCatching {
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+            extractSignerDigests(pkgInfo)
+        }.getOrDefault(emptySet())
+
+    private fun extractSignerDigests(pkgInfo: android.content.pm.PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        } ?: return emptySet()
+
+        return signatures.mapNotNull { sig ->
+            runCatching {
+                MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).toHexLower()
+            }.getOrNull()
+        }.toSet()
     }
 }
 
@@ -563,7 +793,6 @@ class InAppUpdateManager(
 object InAppUpdateInstaller {
 
     fun canRequestPackageInstalls(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
         return runCatching { context.packageManager.canRequestPackageInstalls() }
             .getOrDefault(false)
     }
@@ -578,6 +807,29 @@ object InAppUpdateInstaller {
         val apkFile = File(apkFilePath)
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             return ApkInstallLaunchResult.Failed("ملف التحديث المحمّل غير موجود؛ أعد المحاولة.")
+        }
+
+        // Strict path containment check inside app updates directories
+        val allowedRoots = listOfNotNull(
+            runCatching { context.getExternalFilesDir("updates")?.canonicalPath }.getOrNull(),
+            runCatching { File(context.cacheDir, "updates").canonicalPath }.getOrNull()
+        )
+        val canonicalApkPath = runCatching { apkFile.canonicalPath }.getOrNull()
+        if (canonicalApkPath == null || allowedRoots.none { root ->
+                canonicalApkPath.startsWith(root + File.separator)
+            }
+        ) {
+            return ApkInstallLaunchResult.Failed("مسار ملف التحديث غير موثوق؛ أعد تحميل التحديث.")
+        }
+
+        // Re-verify package identity and signing certificate right before launching installer
+        val verifyErr = ApkSignatureVerifier.verifyDownloadedApk(
+            context = context,
+            apkFile = apkFile,
+            minVersionCode = 0L
+        )
+        if (verifyErr != null) {
+            return ApkInstallLaunchResult.Failed(verifyErr)
         }
 
         if (!canRequestPackageInstalls(context)) {

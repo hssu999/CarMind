@@ -226,20 +226,20 @@ class TripTimelineAnalyzerTest {
     fun `idle RPM instability detects swings while stopped and ignores steady idle or moving samples`() {
         val samples = listOf(
             // Steady idle (740..770 RPM) -> must NOT trigger
-            sampleAt(0, speedKmh = 0, rpm = 750),
-            sampleAt(3, speedKmh = 0, rpm = 765),
-            sampleAt(6, speedKmh = 0, rpm = 740),
-            sampleAt(9, speedKmh = 0, rpm = 770),
+            sampleAt(0, speedKmh = 0, rpm = 750, throttlePos = 2.0f),
+            sampleAt(3, speedKmh = 0, rpm = 765, throttlePos = 2.0f),
+            sampleAt(6, speedKmh = 0, rpm = 740, throttlePos = 2.0f),
+            sampleAt(9, speedKmh = 0, rpm = 770, throttlePos = 2.0f),
             // Engine off -> ignored
-            sampleAt(12, speedKmh = 0, rpm = 0),
+            sampleAt(12, speedKmh = 0, rpm = 0, throttlePos = 0f),
             // Moving RPM swing -> ignored
-            sampleAt(15, speedKmh = 30, rpm = 1400),
-            sampleAt(18, speedKmh = 45, rpm = 2600),
+            sampleAt(15, speedKmh = 30, rpm = 1400, throttlePos = 18f),
+            sampleAt(18, speedKmh = 45, rpm = 2600, throttlePos = 30f),
             // Rough idle stop (620..980 RPM = ±180 RPM) -> MUST trigger
-            sampleAt(30, speedKmh = 0, rpm = 620, coolantC = 93, stft = 4.5f, ltft = 8.2f),
-            sampleAt(33, speedKmh = 0, rpm = 980, coolantC = 93, stft = 5.0f, ltft = 8.2f),
-            sampleAt(36, speedKmh = 0, rpm = 650, coolantC = 93, stft = 4.8f, ltft = 8.2f),
-            sampleAt(39, speedKmh = 0, rpm = 940, coolantC = 93, stft = 4.9f, ltft = 8.2f)
+            sampleAt(30, speedKmh = 0, rpm = 620, coolantC = 93, stft = 4.5f, ltft = 8.2f, throttlePos = 2.2f),
+            sampleAt(33, speedKmh = 0, rpm = 980, coolantC = 93, stft = 5.0f, ltft = 8.2f, throttlePos = 2.5f),
+            sampleAt(36, speedKmh = 0, rpm = 650, coolantC = 93, stft = 4.8f, ltft = 8.2f, throttlePos = 2.1f),
+            sampleAt(39, speedKmh = 0, rpm = 940, coolantC = 93, stft = 4.9f, ltft = 8.2f, throttlePos = 2.4f)
         )
 
         val analysis = TripTimelineAnalyzer.analyze(samples)
@@ -250,6 +250,72 @@ class TripTimelineAnalyzerTest {
         assertEquals(620, ev.minRpm)
         assertEquals(980, ev.maxRpm)
         assertEquals(180, ev.swingPlusMinusRpm)
+    }
+
+    @Test
+    fun `parked revving in neutral (4000-5300 RPM) or pressed throttle is never flagged as idle instability`() {
+        val revvingSamples = listOf(
+            sampleAt(0, speedKmh = 0, rpm = 800, throttlePos = 1.8f),
+            sampleAt(3, speedKmh = 0, rpm = 4200, throttlePos = 42f),
+            sampleAt(6, speedKmh = 0, rpm = 5300, throttlePos = 60f),
+            sampleAt(9, speedKmh = 0, rpm = 850, throttlePos = 2.0f),
+            // Low RPM band (750..1350) but driver pressing throttle >= 5% -> must NOT trigger
+            sampleAt(20, speedKmh = 0, rpm = 750, throttlePos = 12f),
+            sampleAt(23, speedKmh = 0, rpm = 1350, throttlePos = 14f),
+            sampleAt(26, speedKmh = 0, rpm = 800, throttlePos = 10f),
+            sampleAt(29, speedKmh = 0, rpm = 1300, throttlePos = 12f)
+        )
+        val revAnalysis = TripTimelineAnalyzer.analyze(revvingSamples)
+        assertTrue(revAnalysis.idleInstabilityEvents.isEmpty())
+
+        // Legacy data without throttlePos (all 0f) must still detect genuine rough idle within 500..1500 RPM
+        val legacyRoughIdle = listOf(
+            sampleAt(0, speedKmh = 0, rpm = 640, throttlePos = 0f),
+            sampleAt(3, speedKmh = 0, rpm = 1020, throttlePos = 0f),
+            sampleAt(6, speedKmh = 0, rpm = 660, throttlePos = 0f),
+            sampleAt(9, speedKmh = 0, rpm = 990, throttlePos = 0f)
+        )
+        assertEquals(1, TripTimelineAnalyzer.analyze(legacyRoughIdle).idleInstabilityEvents.size)
+    }
+
+    @Test
+    fun `downsampling still produces 20 to 30 rows for long trips containing large pause gaps`() {
+        val sixHoursSec = 6L * 3600L
+        val samples = buildList {
+            // 100 samples before gap (5 min)
+            for (i in 0 until 100) {
+                add(
+                    sampleAt(
+                        offsetSec = i * 3L,
+                        speedKmh = 60 + (i % 25),
+                        coolantC = if (i == 47) 105 else 90,
+                        throttlePos = 20f
+                    )
+                )
+            }
+            // 6-hour gap in the middle, then 100 samples after gap (5 min)
+            for (i in 0 until 100) {
+                add(
+                    sampleAt(
+                        offsetSec = sixHoursSec + i * 3L,
+                        speedKmh = 75 + (i % 15),
+                        stft = if (i == 63) -15.2f else 1.1f,
+                        throttlePos = 22f
+                    )
+                )
+            }
+        }
+        val analysis = TripTimelineAnalyzer.analyze(samples, targetCurveRows = 25, maxCurveRows = 30)
+        assertTrue(
+            "Expected 20..30 rows even with a 6-hour gap, got ${analysis.sampledCurve.size}",
+            analysis.sampledCurve.size in 20..30
+        )
+        assertEquals(samples.first().timestampMs, analysis.sampledCurve.first().timestampMs)
+        assertEquals(samples.last().timestampMs, analysis.sampledCurve.last().timestampMs)
+        val tsSet = analysis.sampledCurve.map { it.timestampMs }.toSet()
+        assertTrue(tsSet.contains(samples[47].timestampMs)) // peak coolant pinned
+        assertTrue(tsSet.contains(samples[163].timestampMs)) // worst STFT pinned
+        assertTrue(analysis.sampledCurve.zipWithNext().all { (a, b) -> a.timestampMs < b.timestampMs })
     }
 
     @Test

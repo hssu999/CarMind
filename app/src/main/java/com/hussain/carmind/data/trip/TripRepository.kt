@@ -10,6 +10,7 @@ import com.hussain.carmind.domain.trip.TripRoutePoint
 import com.hussain.carmind.domain.trip.TripSample
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,7 @@ interface TripRepository {
     suspend fun pruneOldSamples(maxAgeDays: Int = 30): Int
     fun pruneOldSamplesAsync(maxAgeDays: Int = 30)
     suspend fun seedMockTrips(fuelPricePerLiter: Float, vehicleName: String, vehicleId: Long = 1L): Int
+    fun release() {}
 }
 
 /**
@@ -526,6 +528,10 @@ class SqliteTripRepository(
         fuelEconomy = getFloat(getColumnIndexOrThrow("fuel_economy")),
         eventType = TripRouteEventType.fromStored(getString(getColumnIndexOrThrow("event_type")))
     )
+
+    override fun release() {
+        repoScope.cancel()
+    }
 
     private fun encodeStringListJson(list: List<String>): String =
         JSONArray().apply { list.forEach { put(it) } }.toString()

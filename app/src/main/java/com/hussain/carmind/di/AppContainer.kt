@@ -270,7 +270,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override fun release() {
         inAppUpdateManager.release()
-        wifiTransferServer.stop()
+        wifiTransferServer.release()
         floatingHudOverlayManager.release()
         conditionalAlertEngine.release()
         aiSyncManager.release()
@@ -281,6 +281,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
         bluetoothObdEngine.release()
         alertTonePlayer.release()
         criticalVoiceAlertManager.release()
+        tripRepository.release()
+        vehicleRepository.release()
+        maintenanceRepository.release()
+        aiReportRepository.release()
         runCatching { databaseHelper.close() }
     }
 }

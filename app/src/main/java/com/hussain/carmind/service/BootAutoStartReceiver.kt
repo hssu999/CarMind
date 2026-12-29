@@ -10,6 +10,7 @@ import com.hussain.carmind.appContainer
 import com.hussain.carmind.data.preferences.ObdEngineMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -31,7 +32,8 @@ class BootAutoStartReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val container = ctx.appContainer
-        CoroutineScope(SupervisorJob() + container.dispatcherProvider.io).launch {
+        val scope = CoroutineScope(SupervisorJob() + container.dispatcherProvider.io)
+        scope.launch {
             try {
                 val prefs = container.userPreferencesRepository.preferences.first()
                 val canAutoStart = prefs.autoStartOnBoot && (
@@ -42,6 +44,7 @@ class BootAutoStartReceiver : BroadcastReceiver() {
                     startForegroundServiceSafely(ctx)
                 }
             } finally {
+                scope.cancel()
                 runCatching { pendingResult.finish() }
             }
         }

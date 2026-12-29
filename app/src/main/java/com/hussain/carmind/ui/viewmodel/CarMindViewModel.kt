@@ -159,6 +159,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -4129,10 +4130,12 @@ class CarMindViewModel(
 
     private fun importBackupJson(rawJson: String) {
         viewModelScope.launch {
-            val parsed = CarMindBackupSerializer.parseBackupJson(
-                rawJson = rawJson,
-                currentPreferences = preferencesFlow.value
-            )
+            val parsed = withContext(dispatcherProvider.default) {
+                CarMindBackupSerializer.parseBackupJson(
+                    rawJson = rawJson,
+                    currentPreferences = preferencesFlow.value
+                )
+            }
             parsed.fold(
                 onSuccess = { payload ->
                     actionMutex.withLock {
@@ -5472,7 +5475,9 @@ class CarMindViewModel(
         importThemeAndGlobal: Boolean
     ) {
         viewModelScope.launch {
-            val parsed = ThemeStyleShareCodec.fromJsonOrQrString(rawPayload)
+            val parsed = withContext(dispatcherProvider.default) {
+                ThemeStyleShareCodec.fromJsonOrQrString(rawPayload)
+            }
             val pkg = parsed.getOrElse { err ->
                 uiNoticeMessage.value = err.message ?: "تعذّر استيراد حزمة الثيم."
                 return@launch

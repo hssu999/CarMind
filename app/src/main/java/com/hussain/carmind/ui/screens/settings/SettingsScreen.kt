@@ -82,7 +82,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -255,7 +257,7 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val jsonText = onBuildBackupJson()
+                val jsonText = withContext(Dispatchers.Default) { onBuildBackupJson() }
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
                         settingsContext.contentResolver.openOutputStream(uri)?.use { out ->
@@ -281,15 +283,15 @@ fun SettingsScreen(
             scope.launch {
                 val rawJson = withContext(Dispatchers.IO) {
                     runCatching {
-                        settingsContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                            it.readText()
+                        settingsContext.contentResolver.openInputStream(uri)?.use { input ->
+                            readBoundedUtf8Text(input, MAX_BACKUP_IMPORT_BYTES)
                         }
                     }.getOrNull()
                 }
                 if (!rawJson.isNullOrBlank()) {
                     onAction(CarMindAction.ImportBackupJson(rawJson))
                 } else {
-                    onAction(CarMindAction.ShowNotice("تعذّرت قراءة ملف النسخة الاحتياطية المحدد."))
+                    onAction(CarMindAction.ShowNotice("تعذّرت قراءة ملف النسخة الاحتياطية المحدد (أو تجاوز الحد المسموح 2 MB)."))
                 }
             }
         }
@@ -541,7 +543,9 @@ fun SettingsScreen(
     }
 
     if (showThemeStudioDialog) {
-        val isWideForDialog = settingsContext.resources.configuration.screenWidthDp >= 600
+        val density = LocalDensity.current
+        val windowInfo = LocalWindowInfo.current
+        val isWideForDialog = with(density) { windowInfo.containerSize.width.toDp() >= 600.dp }
         ThemeStudioDialog(
             preferences = prefs,
             isSportModeActive = uiState.sportMode.isActive,
@@ -3945,3 +3949,19 @@ private fun carTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedLabelColor = CarColors.TextSecondary,
     cursorColor = CarColors.Cyan
 )
+
+private const val MAX_BACKUP_IMPORT_BYTES = 2 * 1024 * 1024
+
+private fun readBoundedUtf8Text(input: java.io.InputStream, maxBytes: Int): String? {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) return null
+        out.write(buffer, 0, read)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}

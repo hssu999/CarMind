@@ -106,11 +106,12 @@ fun PerformanceScreen(
 
     val activeTab = PerformanceModeTab.fromMode(perf.selectedMode)
 
+    val inspected = inspectedRecord
     val displayedSplits: Map<String, PerformanceSplitEntry> = when {
         perf.phase == PerformancePhase.RUNNING || perf.phase == PerformancePhase.COMPLETED ->
             perf.liveComprehensiveSplits
-        inspectedRecord != null && inspectedRecord!!.splits.isNotEmpty() ->
-            inspectedRecord!!.splits.associateBy { it.splitKey }
+        inspected != null && inspected.splits.isNotEmpty() ->
+            inspected.splits.associateBy { it.splitKey }
         perf.latestResult != null && perf.latestResult.splits.isNotEmpty() ->
             perf.latestResult.splits.associateBy { it.splitKey }
         else -> emptyMap()
@@ -119,7 +120,7 @@ fun PerformanceScreen(
     val displayedCurvePoints = when {
         perf.phase == PerformancePhase.RUNNING || perf.phase == PerformancePhase.COMPLETED ->
             perf.liveCurvePoints
-        inspectedRecord != null -> inspectedRecord!!.curvePoints
+        inspected != null -> inspected.curvePoints
         perf.latestResult != null -> perf.latestResult.curvePoints
         else -> emptyList()
     }
@@ -127,14 +128,14 @@ fun PerformanceScreen(
         perf.phase == PerformancePhase.RUNNING -> "منحنى التسارع / الكبح المباشر"
         perf.phase == PerformancePhase.COMPLETED && perf.latestResult != null ->
             "منحنى آخر محاولة (${perf.latestResult.testTitleArabic})"
-        inspectedRecord != null -> "منحنى المحاولة المحددة (${inspectedRecord!!.testTitleArabic})"
+        inspected != null -> "منحنى المحاولة المحددة (${inspected.testTitleArabic})"
         perf.latestResult != null -> "منحنى آخر محاولة (${perf.latestResult.testTitleArabic})"
         else -> "منحنى الأداء (السرعة مقابل الزمن)"
     }
     val curveIsBraking = when {
         perf.phase == PerformancePhase.RUNNING || perf.phase == PerformancePhase.COMPLETED ->
             perf.activeSpec.isBraking
-        inspectedRecord != null -> inspectedRecord!!.isBraking
+        inspected != null -> inspected.isBraking
         perf.latestResult != null -> perf.latestResult.isBraking
         else -> perf.activeSpec.isBraking
     }

@@ -117,7 +117,14 @@ jobs:
             fi
             exit 1
           fi
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          if ! printf '%s' "$APK_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::Failed to compute valid SHA-256 checksum for $APK_PATH"
+            exit 1
+          fi
           echo "path=${APK_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "SHA-256: ${APK_SHA256}"
           ls -lh "$APK_PATH"
 
       - name: Update version.json
@@ -125,6 +132,7 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
+          APK_SHA256: ${{ steps.apk.outputs.sha256 }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
@@ -135,6 +143,7 @@ jobs:
 
           version_name = os.environ["VERSION_NAME"]
           version_code = int(os.environ["VERSION_CODE"])
+          apk_sha256 = os.environ["APK_SHA256"].strip().lower()
           repo = os.environ["REPO"]
           apk_url = f"https://github.com/{repo}/releases/download/{version_name}/app-release.apk"
 
@@ -160,6 +169,7 @@ jobs:
               "versionName": version_name,
               "versionCode": version_code,
               "apkUrl": apk_url,
+              "sha256": apk_sha256,
               "changelog": changelog,
           }
           manifest_path.write_text(

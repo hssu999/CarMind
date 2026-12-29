@@ -537,9 +537,10 @@ private fun CustomPidTestResultBanner(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val computed = result.computedValue
                 Text(
-                    text = if (isOk) {
-                        "نجح الاختبار: ${CarBidi.isolateLtr(CarBidi.formatDecimal(result.computedValue!!, 2))}"
+                    text = if (isOk && computed != null) {
+                        "نجح الاختبار: ${CarBidi.isolateLtr(CarBidi.formatDecimal(computed, 2))}"
                     } else {
                         "نتيجة الاختبار"
                     },

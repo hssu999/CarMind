@@ -31,8 +31,17 @@
     public java.lang.String name();
 }
 
-# Explicitly preserve Custom PID schema & polling tier definitions
+# Explicitly preserve Custom PID schema, OTA release info & theme share models
 -keep class com.hussain.carmind.domain.obd.CustomPid* { *; }
+-keep class com.hussain.carmind.data.update.AppUpdateReleaseInfo { *; }
+-keep class com.hussain.carmind.data.dashboard.ThemeStylePackage { *; }
+
+# Strip verbose debug logging in release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
 # Reflection-invoked hidden Bluetooth RFCOMM socket methods & BLE callbacks
 -keep class android.bluetooth.BluetoothDevice {

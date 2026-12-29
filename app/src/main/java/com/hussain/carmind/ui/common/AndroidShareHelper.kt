@@ -39,7 +39,7 @@ object AndroidShareHelper {
         }
         val chooser = Intent.createChooser(intent, "مشاركة التقرير عبر")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun formatTripsSummaryReport(

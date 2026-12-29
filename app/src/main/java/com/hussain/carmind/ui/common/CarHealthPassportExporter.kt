@@ -5,8 +5,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.hussain.carmind.domain.ai.AiReportRecord
 import com.hussain.carmind.domain.diagnostics.GuidedTestResultRecord
 import com.hussain.carmind.domain.diagnostics.SmartDriftReport
@@ -28,9 +34,6 @@ import kotlin.math.roundToInt
  * zero third-party libraries.
  */
 object CarHealthPassportExporter {
-
-    // Retained across async WebView page load so GC never collects before onPageFinished fires.
-    private var activeWebViewRef: WebView? = null
 
     fun exportPdf(
         context: Context,
@@ -59,12 +62,36 @@ object CarHealthPassportExporter {
             includeBrowserPrintToolbar = false
         )
 
+        val lifecycleOwner = activity as? LifecycleOwner
+        var retainedWebView: WebView? = null
+        var observer: LifecycleEventObserver? = null
+
+        fun cleanupWebView(destroyNow: Boolean) {
+            observer?.let { obs ->
+                lifecycleOwner?.lifecycle?.removeObserver(obs)
+                observer = null
+            }
+            val wv = retainedWebView
+            retainedWebView = null
+            if (wv != null && destroyNow) {
+                runCatching {
+                    wv.stopLoading()
+                    wv.destroy()
+                }
+            }
+        }
+
         val webView = WebView(activity).apply {
             settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.defaultTextEncodingName = "UTF-8"
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    val finishedView = view ?: return
+                    val finishedView = view ?: run {
+                        cleanupWebView(destroyNow = true)
+                        return
+                    }
                     val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
                     if (printManager != null && !activity.isFinishing && !activity.isDestroyed) {
                         val safeName = vehicle.name.replace(Regex("[^\\w\\u0600-\\u06FF-]+"), "_").take(24)
@@ -75,12 +102,41 @@ object CarHealthPassportExporter {
                             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                             .build()
                         printManager.print(jobName, adapter, attrs)
+                        cleanupWebView(destroyNow = false)
+                    } else {
+                        cleanupWebView(destroyNow = true)
                     }
-                    activeWebViewRef = null
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        cleanupWebView(destroyNow = true)
+                    }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    cleanupWebView(destroyNow = true)
+                    return true
                 }
             }
         }
-        activeWebViewRef = webView
+        retainedWebView = webView
+        if (lifecycleOwner != null) {
+            val obs = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY) {
+                    cleanupWebView(destroyNow = true)
+                }
+            }
+            observer = obs
+            lifecycleOwner.lifecycle.addObserver(obs)
+        }
         webView.loadDataWithBaseURL(null, html, "text/html; charset=UTF-8", "UTF-8", null)
     }
 

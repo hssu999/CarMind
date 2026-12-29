@@ -10,16 +10,25 @@ import kotlin.math.abs
  */
 object PidFormulaEvaluator {
 
+    const val MAX_FORMULA_LENGTH = 256
+    const val MAX_RECURSION_DEPTH = 24
+    private val ALLOWED_FORMULA_CHARS = Regex("^[0-9A-Ha-h.+\\-*/()\\s]+$")
+
     /**
      * Validates a formula string and returns an Arabic error description if invalid, or null if valid.
      */
     fun validate(formula: String): String? {
         val clean = formula.trim()
         if (clean.isBlank()) return "يرجى كتابة معادلة صالحة (مثل A-40 أو ((A*256)+B)/16)"
+        if (clean.length > MAX_FORMULA_LENGTH) {
+            return "المعادلة طويلة جداً (الحد الأقصى $MAX_FORMULA_LENGTH حرفاً)."
+        }
+        if (!ALLOWED_FORMULA_CHARS.matches(clean)) {
+            return "تحتوي المعادلة على رموز غير مسموحة (المسموح A–H والأرقام و + - * / والأقواس)."
+        }
         return try {
             val result = Parser(clean, listOf(10, 20, 30, 40)).parseExpression()
             if (result.isNaN() || result.isInfinite()) {
-                // Only warn if literal constant division by zero occurs even with non-zero bytes
                 null
             } else null
         } catch (e: IllegalArgumentException) {
@@ -29,13 +38,16 @@ object PidFormulaEvaluator {
 
     /**
      * Evaluates [formula] using extracted OBD response bytes [A, B, C, D...].
-     * Returns null when parsing fails or division by zero yields NaN/Infinity.
+     * Returns null when parsing fails, safety limits are exceeded, or division/overflow yields non-finite values.
      */
     fun evaluate(formula: String, bytes: List<Int>): Float? {
-        if (bytes.isEmpty() || formula.isBlank()) return null
+        val clean = formula.trim()
+        if (bytes.isEmpty() || clean.isBlank() || clean.length > MAX_FORMULA_LENGTH) return null
+        if (!ALLOWED_FORMULA_CHARS.matches(clean)) return null
         return try {
-            val value = Parser(formula.trim(), bytes).parseExpression()
-            if (value.isNaN() || value.isInfinite()) null else value.toFloat()
+            val value = Parser(clean, bytes).parseExpression()
+            if (!value.isFinite()) return null
+            value.toFloat().takeIf { it.isFinite() }
         } catch (_: IllegalArgumentException) {
             null
         }
@@ -156,6 +168,18 @@ object PidFormulaEvaluator {
         private val bytes: List<Int>
     ) {
         private var pos = 0
+        private var depth = 0
+
+        private fun enterDepth() {
+            depth++
+            if (depth > MAX_RECURSION_DEPTH) {
+                throw IllegalArgumentException("تجاوزت المعادلة عمق التداخل المسموح ($MAX_RECURSION_DEPTH).")
+            }
+        }
+
+        private fun exitDepth() {
+            depth--
+        }
 
         fun parseExpression(): Double {
             val result = parseAddSub()
@@ -196,8 +220,14 @@ object PidFormulaEvaluator {
         private fun parseUnary(): Double {
             skipWhitespace()
             return when {
-                match('+') -> parseUnary()
-                match('-') -> -parseUnary()
+                match('+') -> {
+                    enterDepth()
+                    try { parseUnary() } finally { exitDepth() }
+                }
+                match('-') -> {
+                    enterDepth()
+                    try { -parseUnary() } finally { exitDepth() }
+                }
                 else -> parsePrimary()
             }
         }
@@ -205,7 +235,12 @@ object PidFormulaEvaluator {
         private fun parsePrimary(): Double {
             skipWhitespace()
             if (match('(')) {
-                val inner = parseAddSub()
+                enterDepth()
+                val inner = try {
+                    parseAddSub()
+                } finally {
+                    exitDepth()
+                }
                 skipWhitespace()
                 if (!match(')')) {
                     throw IllegalArgumentException("قوس إغلاق ')' مفقود في المعادلة")

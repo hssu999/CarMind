@@ -118,7 +118,9 @@ data class TripTimelineAnalysis(
 object TripTimelineAnalyzer {
 
     const val RUNNING_RPM_THRESHOLD = 500
-    private const val IDLE_START_RPM_THRESHOLD = 300
+    private const val IDLE_MIN_RPM = 500
+    private const val IDLE_MAX_RPM = 1_500
+    private const val IDLE_MAX_THROTTLE_POS = 5f
     private const val IDLE_SEGMENT_MAX_GAP_MS = 20_000L
     private const val IDLE_MIN_SEGMENT_SAMPLES = 3
     private const val IDLE_WINDOW_SIZE = 6
@@ -316,23 +318,23 @@ object TripTimelineAnalyzer {
             )
         }
 
-        val peakTftSample = sorted
-            .filter { it.transmissionTempC != null }
+        val peakTftPair = sorted
+            .mapNotNull { s -> s.transmissionTempC?.let { s to it } }
             .maxWithOrNull(
-                compareBy<TripSample> { it.transmissionTempC!! }
-                    .thenByDescending { -it.timestampMs }
+                compareBy<Pair<TripSample, Float>> { it.second }
+                    .thenByDescending { -it.first.timestampMs }
             )
-        val peakTft = peakTftSample?.let {
+        val peakTft = peakTftPair?.let { (sample, tftValue) ->
             PeakTftEvent(
-                timestampMs = it.timestampMs,
-                tftC = it.transmissionTempC!!,
-                speedKmh = it.speedKmh,
-                rpm = it.rpm,
-                coolantC = it.coolantC
+                timestampMs = sample.timestampMs,
+                tftC = tftValue,
+                speedKmh = sample.speedKmh,
+                rpm = sample.rpm,
+                coolantC = sample.coolantC
             )
         }
 
-        val idleEvents = detectIdleInstabilityEvents(sorted)
+        val idleEvents = detectIdleInstabilityEvents(sorted, hasThrottlePos)
 
         val pinned = LinkedHashSet<Long>(MAX_CRITICAL_PINNED_TIMESTAMPS)
         peakCoolant?.timestampMs?.let { pinned.add(it) }
@@ -417,6 +419,29 @@ object TripTimelineAnalyzer {
         }
 
         val ordered = selectedIndices.sorted().toMutableList()
+
+        // Gap-resilient fill pass: guarantee ~safeTarget rows even when the trip contains a large time gap
+        while (ordered.size < safeTarget && ordered.size < sorted.size) {
+            var bestPos = -1
+            var bestIndexGap = 1
+            var bestTimeGap = -1L
+            for (pos in 0 until ordered.lastIndex) {
+                val leftIdx = ordered[pos]
+                val rightIdx = ordered[pos + 1]
+                val indexGap = rightIdx - leftIdx
+                if (indexGap <= 1) continue
+                val timeGap = (sorted[rightIdx].timestampMs - sorted[leftIdx].timestampMs).coerceAtLeast(0L)
+                if (indexGap > bestIndexGap || (indexGap == bestIndexGap && timeGap > bestTimeGap)) {
+                    bestIndexGap = indexGap
+                    bestTimeGap = timeGap
+                    bestPos = pos
+                }
+            }
+            if (bestPos < 0) break
+            val midIdx = (ordered[bestPos] + ordered[bestPos + 1]) / 2
+            ordered.add(bestPos + 1, midIdx)
+        }
+
         while (ordered.size > safeMax) {
             var dropPos = -1
             var smallestGap = Long.MAX_VALUE
@@ -529,7 +554,7 @@ object TripTimelineAnalyzer {
                         "الحرارة ${ev.coolantC}°C | STFT ${formatSigned(ev.stft)}% / LTFT ${formatSigned(ev.ltft)}%"
                 )
             }
-        } else if (analysis.sampledCurve.any { it.speedKmh == 0 && it.rpm > IDLE_START_RPM_THRESHOLD }) {
+        } else if (analysis.sampledCurve.any { isGenuineIdleSample(it, analysis.hasThrottlePos) }) {
             appendLine("• تذبذب دوران الخمول (speed == 0): لا يوجد تذبذب ملحوظ في دوران الخمول.")
         }
 
@@ -795,12 +820,20 @@ object TripTimelineAnalyzer {
         }.trimEnd()
     }
 
-    private fun detectIdleInstabilityEvents(sorted: List<TripSample>): List<IdleInstabilityEvent> {
+    private fun isGenuineIdleSample(sample: TripSample, hasThrottleData: Boolean): Boolean =
+        sample.speedKmh == 0 &&
+            sample.rpm in IDLE_MIN_RPM..IDLE_MAX_RPM &&
+            (!hasThrottleData || sample.throttlePos < IDLE_MAX_THROTTLE_POS)
+
+    private fun detectIdleInstabilityEvents(
+        sorted: List<TripSample>,
+        hasThrottleData: Boolean
+    ): List<IdleInstabilityEvent> {
         val segments = ArrayList<List<TripSample>>()
         var current = ArrayList<TripSample>()
 
         for (sample in sorted) {
-            val isIdle = sample.speedKmh == 0 && sample.rpm > IDLE_START_RPM_THRESHOLD
+            val isIdle = isGenuineIdleSample(sample, hasThrottleData)
             if (!isIdle) {
                 if (current.size >= IDLE_MIN_SEGMENT_SAMPLES) {
                     segments.add(current)

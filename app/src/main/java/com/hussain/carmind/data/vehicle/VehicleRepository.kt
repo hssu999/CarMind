@@ -8,6 +8,7 @@ import com.hussain.carmind.data.trip.CarMindDatabaseHelper
 import com.hussain.carmind.domain.vehicle.VehicleProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,7 @@ interface VehicleRepository {
         batteryDangerVoltage: Float,
         vehicleName: String? = null
     )
+    fun release() {}
 }
 
 /**
@@ -409,6 +411,10 @@ class SqliteVehicleRepository(
             put("is_active", if (isActive) 1 else 0)
             put("created_at_ms", createdAtMs)
         }
+
+    override fun release() {
+        repoScope.cancel()
+    }
 
     private fun Cursor.toVehicleProfile(): VehicleProfile {
         val vinIdx = getColumnIndex("vin")

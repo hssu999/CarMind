@@ -498,12 +498,22 @@ fun ThemeStyleShareDialog(
                 val raw = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.use { input ->
-                            input.bufferedReader(Charsets.UTF_8).readText()
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                total += read
+                                if (total > MAX_THEME_IMPORT_BYTES) return@use null
+                                out.write(buf, 0, read)
+                            }
+                            out.toString(Charsets.UTF_8.name())
                         }
                     }.getOrNull()
                 }
                 if (raw.isNullOrBlank()) {
-                    parseError = "تعذّر قراءة الملف المحدد."
+                    parseError = "تعذّر قراءة الملف المحدد أو تجاوز الحد المسموح (512 KB)."
                 } else {
                     inspectImportedText(raw)
                 }
@@ -753,7 +763,11 @@ fun ThemeStyleShareDialog(
                     ) {
                         if (bmp != null) {
                             OutlinedButton(
-                                onClick = { QrCodeHelper.shareQrBitmap(context, bmp, activePackage.packageName) },
+                                onClick = {
+                                    scope.launch {
+                                        QrCodeHelper.shareQrBitmapOnIo(context, bmp, activePackage.packageName)
+                                    }
+                                },
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -762,16 +776,20 @@ fun ThemeStyleShareDialog(
                         }
                         OutlinedButton(
                             onClick = {
-                                val uri = QrCodeHelper.createCameraCaptureUri(context)
-                                if (uri != null) {
-                                    pendingCameraUri = uri
-                                    runCatching { scanQrCameraLauncher.launch(uri) }
-                                        .onFailure {
-                                            pendingCameraUri = null
-                                            parseError = "تعذّر فتح الكاميرا على هذا الجهاز."
-                                        }
-                                } else {
-                                    parseError = "تعذّر تجهيز ملف الكاميرا المؤقت."
+                                scope.launch {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        QrCodeHelper.createCameraCaptureUri(context)
+                                    }
+                                    if (uri != null) {
+                                        pendingCameraUri = uri
+                                        runCatching { scanQrCameraLauncher.launch(uri) }
+                                            .onFailure {
+                                                pendingCameraUri = null
+                                                parseError = "تعذّر فتح الكاميرا على هذا الجهاز."
+                                            }
+                                    } else {
+                                        parseError = "تعذّر تجهيز ملف الكاميرا المؤقت."
+                                    }
                                 }
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -870,3 +888,5 @@ fun ThemeStyleShareDialog(
         }
     }
 }
+
+private const val MAX_THEME_IMPORT_BYTES = 512 * 1024

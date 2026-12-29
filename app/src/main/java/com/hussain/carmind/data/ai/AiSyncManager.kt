@@ -274,14 +274,15 @@ class AiSyncManager(
                 }
 
                 val total = emergencySynced + tripsSynced
+                val errMsg = lastError
                 if (total > 0) {
                     _syncEvents.tryEmit(
                         "تمت مزامنة $total عنصر مع Gemini ($emergencySynced طوارئ، $tripsSynced رحلات)."
                     )
-                } else if (manual && lastError == null) {
+                } else if (manual && errMsg == null) {
                     _syncEvents.tryEmit("كل لقطات الطوارئ والرحلات الهامة محللة ومحدّثة بالفعل.")
-                } else if (manual && lastError != null) {
-                    _syncEvents.tryEmit(lastError!!)
+                } else if (manual && errMsg != null) {
+                    _syncEvents.tryEmit(errMsg)
                 }
             } finally {
                 _isSyncing.value = false

@@ -2,6 +2,7 @@ package com.hussain.carmind.data.preferences
 
 import com.hussain.carmind.data.alerts.ConditionalAlertJsonSerializer
 import com.hussain.carmind.data.dashboard.DashboardConfigJsonSerializer
+import com.hussain.carmind.data.update.InAppUpdateManager
 import com.hussain.carmind.domain.dashboard.DashboardConfig
 import com.hussain.carmind.domain.dashboard.SurfaceTexture
 import com.hussain.carmind.domain.dashboard.TitleFontStyle
@@ -24,6 +25,7 @@ data class CarMindBackupPayload(
 object CarMindBackupSerializer {
 
     private const val BACKUP_FORMAT_VERSION = 1
+    const val MAX_BACKUP_JSON_CHARS = 2 * 1024 * 1024
 
     fun exportToJson(
         preferences: CarMindPreferences,
@@ -138,6 +140,9 @@ object CarMindBackupSerializer {
         rawJson: String,
         currentPreferences: CarMindPreferences
     ): Result<CarMindBackupPayload> = runCatching {
+        require(rawJson.length <= MAX_BACKUP_JSON_CHARS) {
+            "حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (2 MB)."
+        }
         val root = JSONObject(rawJson)
         val appTag = root.optString("app", "")
         require(appTag == "CarMind" || root.has("preferences") || root.has("dashboardConfig")) {
@@ -424,7 +429,12 @@ object CarMindBackupSerializer {
                     currentPreferences.customDangerOverrideHex
                 },
                 updateManifestUrl = if (prefsObj.has("updateManifestUrl")) {
-                    prefsObj.optString("updateManifestUrl", "").trim()
+                    val candidate = prefsObj.optString("updateManifestUrl", "").trim()
+                    if (candidate.isEmpty() || InAppUpdateManager.isHttpsUrl(candidate)) {
+                        candidate
+                    } else {
+                        currentPreferences.updateManifestUrl
+                    }
                 } else {
                     currentPreferences.updateManifestUrl
                 },
