@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,7 +37,7 @@ import com.hussain.carmind.ui.theme.Typography
 @Composable
 fun CarOverflowMenuButton(
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 44.dp,
+    buttonSize: Dp = 48.dp,
     accentColor: Color = CarColors.Cyan,
     contentDescription: String = "المزيد من الخيارات",
     menuContent: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit
@@ -44,20 +45,24 @@ fun CarOverflowMenuButton(
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
-        Surface(
+        IconButton(
             onClick = { expanded = true },
-            modifier = Modifier.size(buttonSize),
-            shape = RoundedCornerShape(12.dp),
-            color = CarColors.SurfaceElevated,
-            border = BorderStroke(1.dp, if (expanded) accentColor else CarColors.Border)
+            modifier = Modifier.size(maxOf(buttonSize, 48.dp))
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = CarMindIcons.MoreVert,
-                    contentDescription = contentDescription,
-                    tint = if (expanded) accentColor else CarColors.TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+            Surface(
+                modifier = Modifier.size(buttonSize),
+                shape = RoundedCornerShape(12.dp),
+                color = CarColors.SurfaceElevated,
+                border = BorderStroke(1.dp, if (expanded) accentColor else CarColors.Border)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = CarMindIcons.MoreVert,
+                        contentDescription = contentDescription,
+                        tint = if (expanded) accentColor else CarColors.TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 

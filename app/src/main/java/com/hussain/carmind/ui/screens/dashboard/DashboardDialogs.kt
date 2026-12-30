@@ -2125,20 +2125,24 @@ fun HelpInfoButton(
 ) {
     var showDialog by remember { mutableStateOf(false) }
 
-    Surface(
+    IconButton(
         onClick = { showDialog = true },
-        modifier = modifier.size(buttonSize),
-        shape = CircleShape,
-        color = CarColors.SurfaceElevated,
-        border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f))
+        modifier = modifier.size(maxOf(buttonSize, 48.dp))
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = CarMindIcons.HelpQuestion,
-                contentDescription = "شرح $titleArabic",
-                tint = CarColors.Cyan,
-                modifier = Modifier.size(buttonSize * 0.6f)
-            )
+        Surface(
+            modifier = Modifier.size(buttonSize),
+            shape = CircleShape,
+            color = CarColors.SurfaceElevated,
+            border = BorderStroke(1.dp, CarColors.Cyan.copy(alpha = 0.55f))
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = CarMindIcons.HelpQuestion,
+                    contentDescription = "شرح $titleArabic",
+                    tint = CarColors.Cyan,
+                    modifier = Modifier.size(buttonSize * 0.6f)
+                )
+            }
         }
     }
 

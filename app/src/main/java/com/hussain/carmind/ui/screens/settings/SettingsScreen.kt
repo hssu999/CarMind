@@ -3852,7 +3852,7 @@ private fun BackupAndTransferSection(
                                 Text(
                                     text = otaUpdateState.messageArabic,
                                     style = Typography.bodyMedium,
-                                    color = Color(0xFFFF6B81)
+                                    color = CarColors.Crimson
                                 )
                                 OutlinedButton(
                                     onClick = { onAction(CarMindAction.DismissOtaError) },

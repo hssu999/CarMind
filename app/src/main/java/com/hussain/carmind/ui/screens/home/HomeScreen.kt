@@ -105,6 +105,7 @@ import com.hussain.carmind.ui.state.DiagnosticsTab
 import com.hussain.carmind.ui.state.SensorCatalog
 import com.hussain.carmind.ui.state.TripsFuelTab
 import com.hussain.carmind.ui.theme.CarColors
+import com.hussain.carmind.ui.theme.CarThemeCatalog
 import com.hussain.carmind.ui.theme.CarTypography
 import com.hussain.carmind.ui.theme.Typography
 import kotlinx.coroutines.Dispatchers
@@ -230,6 +231,26 @@ fun HomeScreen(
     }
     val maintenanceBadgeColor = if (overdueMaintenanceCount > 0) CarColors.Crimson else CarColors.Amber
 
+    fun vibrantGradientPair(baseAccent: Color): Pair<Color, Color> {
+        val deepAnchor = if (CarColors.IsLight) CarColors.TextPrimary else CarColors.Background
+        val start = CarThemeCatalog.blendColors(baseAccent, deepAnchor, if (CarColors.IsLight) 0.24f else 0.34f)
+        val end = CarThemeCatalog.blendColors(baseAccent, Color.Black, 0.08f)
+        return start to end
+    }
+
+    val (dashboardStart, dashboardEnd) = vibrantGradientPair(CarColors.Cyan)
+    val (tripsStart, tripsEnd) = vibrantGradientPair(CarColors.Emerald)
+    val diagnosticsAccent = if (faultCount > 0) CarColors.Crimson else CarColors.Amber
+    val (diagnosticsStart, diagnosticsEnd) = vibrantGradientPair(diagnosticsAccent)
+    val (performanceStart, performanceEnd) = vibrantGradientPair(CarColors.Needle)
+    val (aiStart, aiEnd) = vibrantGradientPair(CarColors.SecondaryAccent)
+    val maintenanceAccent = when {
+        overdueMaintenanceCount > 0 -> CarColors.Crimson
+        dueMaintenanceCount > 0 -> CarColors.Amber
+        else -> CarColors.Emerald
+    }
+    val (maintenanceStart, maintenanceEnd) = vibrantGradientPair(maintenanceAccent)
+
     val allTilesById = mapOf(
         HomeCardIds.DASHBOARD to HomeFeatureTile(
             id = HomeCardIds.DASHBOARD,
@@ -237,8 +258,8 @@ fun HomeScreen(
             subtitleArabic = "عدادات حية متعددة الصفحات ووضع HUD",
             icon = CarMindIcons.Dashboard,
             accentColor = CarColors.Cyan,
-            vibrantGradientStart = Color(0xFF1D4ED8),
-            vibrantGradientEnd = Color(0xFF0284C7),
+            vibrantGradientStart = dashboardStart,
+            vibrantGradientEnd = dashboardEnd,
             onClick = { onAction(CarMindAction.SelectDestination(CarMindDestination.DASHBOARD)) }
         ),
         HomeCardIds.TRIPS_FUEL to HomeFeatureTile(
@@ -246,9 +267,9 @@ fun HomeScreen(
             titleArabic = "الرحلات والوقود",
             subtitleArabic = "سجل الرحلات • كفاءة الوقود • أسلوب القيادة",
             icon = CarMindIcons.RouteTrip,
-            accentColor = if (CarColors.IsLight) Color(0xFF059669) else Color(0xFF10B981),
-            vibrantGradientStart = Color(0xFF047857),
-            vibrantGradientEnd = Color(0xFF10B981),
+            accentColor = CarColors.Emerald,
+            vibrantGradientStart = tripsStart,
+            vibrantGradientEnd = tripsEnd,
             badgeText = tripsBadgeText ?: latestTrip?.let { "${CarBidi.formatInt(it.safeScore)}%" },
             badgeColor = if (tripsBadgeText != null) tripsBadgeColor else if ((latestTrip?.safeScore ?: 100) >= 80) CarColors.Emerald else CarColors.Amber,
             onClick = {
@@ -260,9 +281,9 @@ fun HomeScreen(
             titleArabic = "مركز التشخيص",
             subtitleArabic = "الأعطال DTC • المراقب المباشر • المؤشرات • المحرك",
             icon = CarMindIcons.DtcFaults,
-            accentColor = if (faultCount > 0) CarColors.Crimson else if (CarColors.IsLight) Color(0xFFD97706) else Color(0xFFFB923C),
-            vibrantGradientStart = if (faultCount > 0) Color(0xFFB91C1C) else Color(0xFFC2410C),
-            vibrantGradientEnd = if (faultCount > 0) Color(0xFFEF4444) else Color(0xFFF97316),
+            accentColor = diagnosticsAccent,
+            vibrantGradientStart = diagnosticsStart,
+            vibrantGradientEnd = diagnosticsEnd,
             badgeText = if (faultCount > 0) "${CarBidi.formatInt(faultCount)} عطل" else historyBadgeText,
             badgeColor = if (faultCount > 0) CarColors.Crimson else historyBadgeColor,
             onClick = {
@@ -274,9 +295,9 @@ fun HomeScreen(
             titleArabic = "مركز الأداء",
             subtitleArabic = "تسارع 0–200 والربع ميل واختبار الكبح",
             icon = CarMindIcons.Acceleration,
-            accentColor = if (CarColors.IsLight) Color(0xFFDC2626) else Color(0xFFFF4D6D),
-            vibrantGradientStart = Color(0xFFB91C1C),
-            vibrantGradientEnd = Color(0xFFEF4444),
+            accentColor = CarColors.Needle,
+            vibrantGradientStart = performanceStart,
+            vibrantGradientEnd = performanceEnd,
             onClick = { onAction(CarMindAction.SelectDestination(CarMindDestination.PERFORMANCE)) }
         ),
         HomeCardIds.AI_ADVISOR to HomeFeatureTile(
@@ -284,9 +305,9 @@ fun HomeScreen(
             titleArabic = "مستشار CarMind AI",
             subtitleArabic = "تقارير Gemini والأرشيف وتشخيص الطوارئ",
             icon = CarMindIcons.SparkAi,
-            accentColor = if (CarColors.IsLight) Color(0xFF7C3AED) else Color(0xFFC084FC),
-            vibrantGradientStart = Color(0xFF6D28D9),
-            vibrantGradientEnd = Color(0xFF9333EA),
+            accentColor = CarColors.SecondaryAccent,
+            vibrantGradientStart = aiStart,
+            vibrantGradientEnd = aiEnd,
             badgeText = aiBadgeText,
             badgeColor = if (pendingAiCount > 0) CarColors.Amber else CarColors.Cyan,
             onClick = { onAction(CarMindAction.SelectDestination(CarMindDestination.AI_ADVISOR)) }
@@ -296,9 +317,9 @@ fun HomeScreen(
             titleArabic = "الصيانة والكراج",
             subtitleArabic = "القطع الاستهلاكية والمصاريف وإدارة السيارات",
             icon = CarMindIcons.MaintenanceWrench,
-            accentColor = if (overdueMaintenanceCount > 0) CarColors.Crimson else if (CarColors.IsLight) Color(0xFF0F766E) else Color(0xFF2DD4BF),
-            vibrantGradientStart = if (overdueMaintenanceCount > 0) Color(0xFFB91C1C) else Color(0xFF0F766E),
-            vibrantGradientEnd = if (overdueMaintenanceCount > 0) Color(0xFFEF4444) else Color(0xFF14B8A6),
+            accentColor = maintenanceAccent,
+            vibrantGradientStart = maintenanceStart,
+            vibrantGradientEnd = maintenanceEnd,
             badgeText = maintenanceBadgeText,
             badgeColor = maintenanceBadgeColor,
             onClick = { onAction(CarMindAction.SelectDestination(CarMindDestination.MAINTENANCE)) }
@@ -1594,8 +1615,10 @@ private fun HomeFeatureCard(
         else -> Brush.verticalGradient(listOf(CarColors.CardBackground, CarColors.CardGradientEnd))
     }
 
-    val titleColor = if (isVibrant) Color.White else CarColors.TextPrimary
-    val subtitleColor = if (isVibrant) Color(0xFFF1F5F9) else CarColors.TextSecondary
+    val vibrantMid = CarThemeCatalog.blendColors(tile.vibrantGradientStart, tile.vibrantGradientEnd, 0.5f)
+    val vibrantForeground = CarColors.contrastForegroundFor(vibrantMid)
+    val titleColor = if (isVibrant) vibrantForeground else CarColors.TextPrimary
+    val subtitleColor = if (isVibrant) vibrantForeground.copy(alpha = 0.86f) else CarColors.TextSecondary
 
     Surface(
         onClick = {
@@ -1696,17 +1719,17 @@ private fun HomeFeatureCard(
                 Surface(
                     modifier = Modifier.size(iconBoxSize),
                     shape = RoundedCornerShape(13.dp),
-                    color = if (isVibrant) Color.White.copy(alpha = 0.22f) else tile.accentColor.copy(alpha = 0.16f),
+                    color = if (isVibrant) vibrantForeground.copy(alpha = 0.18f) else tile.accentColor.copy(alpha = 0.16f),
                     border = BorderStroke(
                         width = if (isBoldOutlined) 1.5.dp else 1.dp,
-                        color = if (isVibrant) Color.White.copy(alpha = 0.45f) else tile.accentColor.copy(alpha = 0.55f)
+                        color = if (isVibrant) vibrantForeground.copy(alpha = 0.42f) else tile.accentColor.copy(alpha = 0.55f)
                     )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = tile.icon,
                             contentDescription = tile.titleArabic,
-                            tint = if (isVibrant) Color.White else tile.accentColor,
+                            tint = if (isVibrant) vibrantForeground else tile.accentColor,
                             modifier = Modifier.size(iconGlyphSize)
                         )
                     }
@@ -1714,14 +1737,14 @@ private fun HomeFeatureCard(
 
                 if (!isEditMode && !tile.badgeText.isNullOrBlank()) {
                     Surface(
-                        color = if (isVibrant) Color.White.copy(alpha = 0.92f) else tile.badgeColor.copy(alpha = 0.18f),
+                        color = if (isVibrant) vibrantForeground.copy(alpha = 0.92f) else tile.badgeColor.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (isVibrant) Color.White else tile.badgeColor.copy(alpha = 0.7f))
+                        border = BorderStroke(1.dp, if (isVibrant) vibrantForeground else tile.badgeColor.copy(alpha = 0.7f))
                     ) {
                         Text(
                             text = tile.badgeText,
                             style = Typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isVibrant) Color(0xFF0F172A) else CarColors.TextPrimary,
+                            color = if (isVibrant) CarColors.contrastForegroundFor(vibrantForeground) else CarColors.TextPrimary,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

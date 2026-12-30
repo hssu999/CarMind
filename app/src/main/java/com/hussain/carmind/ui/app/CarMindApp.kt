@@ -47,10 +47,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.provider.Settings
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hussain.carmind.data.preferences.NavigationLayoutMode
 import com.hussain.carmind.domain.obd.ObdConnectionState
@@ -288,9 +295,19 @@ private fun DestinationHost(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
+            val context = LocalContext.current
+            val reduceMotion = remember(context) {
+                runCatching {
+                    Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f
+                    ) == 0f
+                }.getOrDefault(false)
+            }
             Crossfade(
                 targetState = uiState.currentDestination,
-                animationSpec = tween(durationMillis = 160),
+                animationSpec = tween(durationMillis = if (reduceMotion) 0 else 160),
                 label = "DestinationCrossfade"
             ) { destination ->
                 when (destination) {
@@ -395,7 +412,7 @@ private fun GlobalSilentDtcStrip(
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = CarMindIcons.Close,
@@ -443,8 +460,20 @@ private fun CarNavigationRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 7.dp)
         ) {
+            val connectionDescription = when (uiState.connectionState) {
+                is ObdConnectionState.Connected ->
+                    if (uiState.isMockMode) "حالة الاتصال: وضع المحاكاة نشط" else "حالة الاتصال: متصل بالسيارة"
+                is ObdConnectionState.AdapterStandbyIgnitionOff -> "حالة الاتصال: المحول متصل في وضع السكون"
+                is ObdConnectionState.Connecting,
+                is ObdConnectionState.Initializing -> "حالة الاتصال: جاري الاتصال"
+                is ObdConnectionState.Error -> "حالة الاتصال: تعذّر الاتصال"
+                ObdConnectionState.Disconnected -> "حالة الاتصال: غير متصل"
+            }
             // Brand header + live status indicator (compact CarPlay Side Rail pill)
             Surface(
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = connectionDescription
+                },
                 color = CarColors.CardBackground,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, CarColors.Border)
@@ -512,7 +541,14 @@ private fun RailDestinationButton(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isCompactHeight) 50.dp else 62.dp),
+            .heightIn(min = if (isCompactHeight) 50.dp else 62.dp)
+            .semantics(mergeDescendants = true) {
+                this.selected = selected
+                role = Role.Tab
+                if (badgeCount != null && badgeCount > 0) {
+                    contentDescription = "$titleArabic، يوجد ${CarBidi.formatInt(badgeCount)} عطل"
+                }
+            },
         shape = RoundedCornerShape(if (isCompactHeight) 12.dp else 14.dp),
         color = if (selected) CarColors.CyanContainer else CarColors.Surface,
         border = BorderStroke(
@@ -608,7 +644,11 @@ private fun CompactSplitBottomNav(
                     onClick = { onSelect(destination) },
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 56.dp),
+                        .heightIn(min = 56.dp)
+                        .semantics(mergeDescendants = true) {
+                            this.selected = selected
+                            role = Role.Tab
+                        },
                     shape = RoundedCornerShape(12.dp),
                     color = if (selected) CarColors.CyanContainer else CarColors.SurfaceElevated,
                     border = BorderStroke(

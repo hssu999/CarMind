@@ -23,17 +23,17 @@ object ObdErrorArabicMapper {
         ObdError.NotConnected ->
             "لا يوجد اتصال نشط بمحول OBD2 حالياً."
         is ObdError.PairingRequired ->
-            "تعذّر إتمام الإقران اليدوي من شاشة السيارة (يمكنك الاتصال المباشر بدون إقران أو تجربة الإقران من إعدادات الشاشة بالرمز 1234 أو 0000)."
+            "تعذّر الإقران اليدوي من شاشة السيارة. جرّب الاتصال المباشر بدون إقران، أو أقرِن المحول من إعدادات البلوتوث بالرمز ${CarBidi.isolateLtr("1234")} أو ${CarBidi.isolateLtr("0000")}."
         is ObdError.ConnectionFailed ->
-            "تعذّر فتح قناة الاتصال مع المحول عبر المسارات المتاحة. تأكد من تشغيل السيارة واقتراب المحول، وعدم ارتباط جوال آخر بالقطعة بنفس اللحظة."
+            "تعذّر فتح اتصال مع المحول. تأكد من تشغيل السيارة واقتراب المحول وعدم ارتباط هاتف آخر به، ثم أعد المحاولة."
         is ObdError.InitializationFailed ->
-            "فشل تهيئة المحول عند الأمر ${CarBidi.isolateLtr(error.failedCommand)}."
+            "فشلت تهيئة المحول عند الأمر ${CarBidi.isolateLtr(error.failedCommand)}. أعد تشغيل المحول ثم حاول مجدداً."
         is ObdError.CommandTimeout ->
-            "انتهت مهلة استجابة كمبيوتر السيارة للأمر ${CarBidi.isolateLtr(error.command)}."
+            "تأخر كمبيوتر السيارة في الرد على الأمر ${CarBidi.isolateLtr(error.command)}. تأكد أن مفتاح التشغيل على وضع ${CarBidi.isolateLtr("ON")}."
         is ObdError.SocketDisconnected ->
-            "انقطع الاتصال اللاسلكي مع محول OBD2."
+            "انقطع الاتصال اللاسلكي مع محول ${CarBidi.isolateLtr("OBD2")}. أعد المحاولة عند ثبات المحول."
         is ObdError.Unknown ->
-            "حدث خطأ غير متوقع أثناء الاتصال بالمحول."
+            "حدث خطأ غير متوقع أثناء الاتصال بالمحول. أعد المحاولة."
     }
 
     fun technicalDetail(error: ObdError): String? = when (error) {
@@ -75,7 +75,7 @@ object ObdErrorArabicMapper {
                     append(" • ")
                     append(CarBidi.isolateLtr(String.format(java.util.Locale.US, "%.1fV", v)))
                 }
-                append(" • فحص هادئ كل 12 ثانية بدون إعادة اتصال")
+                append(" • فحص هادئ كل ${CarBidi.formatInt(12)} ثانية بدون إعادة اتصال")
             }
         is ObdConnectionState.Connected ->
             buildString {
